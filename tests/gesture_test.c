@@ -1,0 +1,354 @@
+/*
+ * Copyright (c) 2026 ihiroky
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * Runs on the build host. With "descriptor", prints the report descriptor.
+ */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../src/descriptor.h"
+#include "../src/gesture.h"
+
+#define FRAME_MS 8
+
+static struct vtp_gesture_config cfg = {
+    .width = 20000, .height = 16000, .start_threshold = 8, .min_contact_ms = 350, .inertia_ms = 3000,
+    .coast_ms = 900, .coast_speed = 70, .coast_drop_percent = 80,
+    .coast_boost_percent = 100, .coast_stop = 100,
+};
+
+static struct vtp_gesture g;
+static struct vtp_frame f;
+static uint32_t now;
+static bool touching;
+static int touches, lifts, last_y, moved_y;
+static uint32_t down_at, contact_ms;
+
+#define CHECK(cond)                                                                                \
+    do {                                                                                           \
+        if (!(cond)) {                                                                             \
+            printf("%s:%d: failed: %s\n", __func__, __LINE__, #cond);                              \
+            exit(1);                                                                               \
+        }                                                                                          \
+    } while (0)
+
+static void begin(void) {
+    vtp_gesture_reset(&g);
+    now = 1000;
+    touching = false;
+    touches = lifts = moved_y = 0;
+}
+
+/* Steps once and checks the rules every report has to follow. */
+static bool step(uint8_t fingers, int dx, int dy) {
+    struct vtp_frame before = f;
+    now += FRAME_MS;
+    bool sent = vtp_gesture_step(&g, &cfg, now, fingers, dx, dy, &f);
+    if (!sent) {
+        CHECK(!touching); /* contacts are reported in every frame while down */
+        return false;
+    }
+    CHECK(f.count == 2);
+    for (int i = 0; i < f.count; i++) {
+        CHECK(f.x[i] <= cfg.width && f.y[i] <= cfg.height);
+    }
+    if (f.tip && !touching) {
+        touches++;
+        down_at = now;
+    } else {
+        CHECK(touching);
+        if (f.tip) {
+            moved_y += f.y[0] - last_y;
+        } else {
+            lifts++;
+            contact_ms = now - down_at;
+            CHECK(memcmp(f.x, before.x, sizeof(f.x)) == 0);
+            CHECK(memcmp(f.y, before.y, sizeof(f.y)) == 0);
+        }
+    }
+    touching = f.tip;
+    last_y = f.y[0];
+    return true;
+}
+
+static void run(int frames, uint8_t fingers, int dx, int dy) {
+    while (frames-- > 0) {
+        step(fingers, dx, dy);
+    }
+}
+
+static void test_key_without_motion(void) {
+    begin();
+    run(100, 2, 0, 0);
+    run(10, 0, 0, 0);
+    CHECK(touches == 0);
+}
+
+static void test_scroll_and_release(void) {
+    begin();
+    run(20, 2, 0, 100);
+    CHECK(touches == 1 && lifts == 0 && moved_y > 1500);
+    step(0, 0, 0);
+    CHECK(lifts == 1); /* lifted at once, to keep the speed for inertia */
+    run(10, 0, 0, 0);
+    CHECK(touches == 1);
+}
+
+static void test_rest_keeps_reporting(void) {
+    begin();
+    run(10, 2, 0, 50); /* too slow for inertia */
+    run(200, 2, 0, 0);
+    CHECK(touching && lifts == 0 && moved_y == 500);
+}
+
+static void test_small_motion_is_no_tap(void) {
+    begin();
+    step(2, 0, 20);
+    run(100, 0, 0, 0);
+    CHECK(touches == 1 && lifts == 1 && contact_ms >= 350);
+}
+
+static void test_edge(int dy) {
+    begin();
+    run(1500, 2, 0, dy);
+    CHECK(touches > 3 && lifts == touches - 1);
+    /* No motion is lost by returning from the edge, only delayed. */
+    run(30, 2, 0, 0);
+    CHECK(moved_y == 1500 * dy);
+}
+
+static void test_press_stops_inertia(void) {
+    begin();
+    run(20, 2, 0, 100);
+    step(0, 0, 0);
+    run(20, 0, 0, 0);
+    CHECK(step(2, 0, 0) && touches == 2);
+    run(100, 0, 0, 0);
+    CHECK(lifts == 2 && contact_ms >= 350);
+    CHECK(!step(2, 0, 0));
+}
+
+static void test_inertia_expires(void) {
+    begin();
+    run(20, 2, 0, 100);
+    step(0, 0, 0);
+    run(400, 0, 0, 0);
+    CHECK(!step(2, 0, 0));
+}
+
+static void test_press_again_while_holding(void) {
+    begin();
+    step(2, 0, 20);
+    run(5, 0, 0, 0);
+    run(10, 2, 0, 100);
+    CHECK(touches == 1 && lifts == 0 && moved_y > 0);
+}
+
+/* A push as recorded from a Rokibo: the ball stops about 0.2 s after its top speed. */
+static void push(int top) {
+    static const int percent[] = {10, 35, 60, 80, 90, 100, 100, 100, 100, 95, 85, 80, 75,
+                                  70, 62, 55, 48, 42, 36, 30, 25, 20, 16, 12, 9,  6,  3};
+    for (unsigned i = 0; i < sizeof(percent) / sizeof(percent[0]); i++) {
+        step(2, 0, top * percent[i] / 100);
+    }
+}
+
+static void test_coast_after_push(void) {
+    begin();
+    push(200);
+    run(20, 2, 0, 0);
+    CHECK(touches == 1 && lifts == 1 && g.state == VTP_COASTING);
+    /* A resting ball wobbles by a count or two, which must not stop the inertia. */
+    for (int i = 0; i < 60; i++) {
+        step(2, 0, i % 6 == 0 ? 4 : i % 6 == 3 ? -4 : 0);
+    }
+    CHECK(touches == 1);
+    /* Moving the ball on purpose does. */
+    run(12, 2, 0, 20);
+    CHECK(touches == 2 && touching);
+}
+
+static void test_speed_at_lift(void) {
+    begin();
+    int32_t y[2000];
+    int n = 0;
+    y[n++] = 0;
+    for (int i = 0; i < 60 && lifts == 0; i++) {
+        step(2, 0, i < 6 ? 30 * i : i < 12 ? 180 : i < 30 ? 180 - 10 * (i - 12) : 0);
+        if (touching) {
+            y[n++] = last_y;
+        }
+    }
+    CHECK(lifts == 1 && n > 7);
+    int per_frame = (y[n - 1] - y[n - 6]) / 5;
+    CHECK(per_frame > 180 * 85 / 100 && per_frame <= 185);
+}
+
+static void test_coasting_ends(void) {
+    begin();
+    push(200);
+    while (touching) {
+        step(2, 0, 0);
+    }
+    uint32_t start = now;
+    while (!touching && now - start < 5000) {
+        step(2, 0, 0);
+    }
+    CHECK(touches == 2 && now - start >= 900 && now - start < 920);
+    run(100, 2, 0, 0);
+    CHECK(touching && lifts == 1);
+    run(100, 0, 0, 0);
+    CHECK(lifts == 2 && g.state == VTP_IDLE);
+}
+
+static void test_coasting_without_limit(void) {
+    cfg.coast_ms = 0;
+    for (int held = 0; held <= 2; held += 2) {
+        begin();
+        push(200);
+        run(700, held, 0, 0);
+        CHECK(touches == 1 && lifts == 1 && g.state == (held ? VTP_ARMED : VTP_IDLE));
+    }
+    cfg.coast_ms = 900;
+}
+
+static void test_push_again_while_coasting(void) {
+    begin();
+    push(200);
+    run(5, 2, 0, 0); /* still carrying when the ball stops */
+    CHECK(!touching);
+    push(-200);
+    CHECK(touches == 2);
+    run(20, 2, 0, 0);
+    CHECK(lifts == 2);
+}
+
+static void test_release_while_carrying(void) {
+    begin();
+    for (int i = 0; i < 60 && g.state != VTP_CARRYING; i++) {
+        step(2, 0, i < 10 ? 200 : 100);
+    }
+    CHECK(g.state == VTP_CARRYING);
+    step(0, 0, 0);
+    CHECK(lifts == 1 && g.state == VTP_COASTING);
+    /* The inertia ends in time without the key, too, and not by a tap. */
+    run(110, 0, 0, 0);
+    CHECK(!touching);
+    run(100, 0, 0, 0);
+    CHECK(touches == 2 && lifts == 2 && contact_ms >= 350 && g.state == VTP_IDLE);
+}
+
+static void test_steady_after_slowing(void) {
+    begin();
+    run(12, 2, 0, 200);
+    run(60, 2, 0, 120);
+    CHECK(touches >= 2 && g.state != VTP_COASTING);
+}
+
+/* Motion delayed by the wireless link arrives in a later frame, all at once. */
+static void test_bursts_are_not_slowing(void) {
+    srand(2);
+    for (int round = 0; round < 2000; round++) {
+        begin();
+        int late = 0;
+        for (int i = 0; i < 100; i++) {
+            late += 90 + rand() % 21;
+            bool deliver = i % 3 == 2 || rand() % 3 != 0;
+            step(2, 0, deliver ? late : 0);
+            late = deliver ? 0 : late;
+            CHECK(g.state != VTP_COASTING && g.state != VTP_CARRYING);
+        }
+    }
+}
+
+static void test_slow_scroll_does_not_coast(void) {
+    begin();
+    run(20, 2, 0, 50);
+    for (int i = 50; i > 0; i--) {
+        step(2, 0, 50 * i / 50);
+    }
+    run(100, 2, 0, 0);
+    CHECK(touching && lifts == 0);
+}
+
+static void test_settle(void) {
+    struct vtp_settle s;
+
+    /* The ball keeps rolling after the release: dropped until it rests. */
+    vtp_settle_press(&s);
+    CHECK(!vtp_settle_drop(&s, 90, 80, 1000));
+    vtp_settle_motion(&s, 100);
+    vtp_settle_release(&s, 105);
+    CHECK(vtp_settle_drop(&s, 110, 80, 1000));
+    CHECK(vtp_settle_drop(&s, 180, 80, 1000));
+    CHECK(!vtp_settle_drop(&s, 260, 80, 1000));
+    CHECK(!vtp_settle_drop(&s, 268, 80, 1000));
+
+    /* Motion that never rests is dropped for a limited time. */
+    vtp_settle_press(&s);
+    vtp_settle_motion(&s, 1000);
+    vtp_settle_release(&s, 1000);
+    for (uint32_t t = 1008; t < 2000; t += 8) {
+        CHECK(vtp_settle_drop(&s, t, 80, 1000));
+    }
+    CHECK(!vtp_settle_drop(&s, 2000, 80, 1000));
+
+    /* The ball rested before the release, or never moved: the cursor is free. */
+    vtp_settle_press(&s);
+    vtp_settle_motion(&s, 3000);
+    vtp_settle_release(&s, 3200);
+    CHECK(!vtp_settle_drop(&s, 3208, 80, 1000));
+    vtp_settle_press(&s);
+    vtp_settle_release(&s, 4000);
+    CHECK(!vtp_settle_drop(&s, 4001, 80, 1000));
+}
+
+static void test_random(void) {
+    begin();
+    srand(1);
+    for (int i = 0; i < 1000000; i++) {
+        uint8_t fingers = (i / 50 + rand() % 2) % 3 ? 2 : 0;
+        step(fingers, rand() % 4001 - 2000, rand() % 20001 - 10000);
+    }
+    run(200, 0, 0, 0);
+    CHECK(!touching && touches == lifts && g.state == VTP_IDLE);
+}
+
+int main(int argc, char **argv) {
+    if (argc > 1 && strcmp(argv[1], "descriptor") == 0) {
+        static const uint8_t descriptor[] = PTP_REPORT_DESCRIPTOR(20000, 16000);
+        for (size_t i = 0; i < sizeof(descriptor); i++) {
+            printf("%02x ", descriptor[i]);
+        }
+        printf("\n");
+        return 0;
+    }
+
+    CHECK(sizeof(struct ptp_report) == 30);
+    test_key_without_motion();
+    test_scroll_and_release();
+    test_rest_keeps_reporting();
+    test_small_motion_is_no_tap();
+    test_edge(50);
+    test_edge(-50);
+    test_coast_after_push();
+    test_speed_at_lift();
+    test_coasting_ends();
+    test_coasting_without_limit();
+    test_push_again_while_coasting();
+    test_release_while_carrying();
+    test_steady_after_slowing();
+    test_bursts_are_not_slowing();
+    test_slow_scroll_does_not_coast();
+    test_press_stops_inertia();
+    test_inertia_expires();
+    test_press_again_while_holding();
+    test_settle();
+    test_random();
+    printf("ok\n");
+    return 0;
+}

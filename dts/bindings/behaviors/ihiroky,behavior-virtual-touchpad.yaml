@@ -1,0 +1,5 @@
+description: Holds virtual fingers on the touchpad while the key is pressed
+
+compatible: "ihiroky,behavior-virtual-touchpad"
+
+include: one_param.yaml

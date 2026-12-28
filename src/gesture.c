@@ -1,0 +1,375 @@
+/*
+ * Copyright (c) 2026 ihiroky
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#include "gesture.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#define FINGER_SPACING 1800
+/* Windows may ignore touches that start at the edge of the pad. */
+#define EDGE_MARGIN 800
+/* Room to reverse the direction right after touching down. */
+#define REVERSE_ROOM 800
+/* A touch that moved this far cannot be taken for a tap. */
+#define TAP_TRAVEL 500
+
+/*
+ * The ball of a small trackball stops soon after the push. Moving on at the top
+ * speed for this many frames gives the host a clear speed to continue with.
+ */
+#define CARRY_FRAMES 6
+/* A ball that keeps its speed over this time is driven by hand. */
+#define DRIVEN_MS 150
+/* Slower motion that goes on this long is meant to scroll. */
+#define SLOW_DRIVEN_MS 1000
+
+static int32_t clamp(int32_t value, int32_t min, int32_t max) {
+    return value < min ? min : value > max ? max : value;
+}
+
+static int32_t min_x(const struct vtp_gesture *g) {
+    return EDGE_MARGIN + (g->fingers - 1) * FINGER_SPACING / 2;
+}
+
+static int32_t max_x(const struct vtp_gesture *g, const struct vtp_gesture_config *cfg) {
+    return cfg->width - min_x(g);
+}
+
+static int32_t max_y(const struct vtp_gesture_config *cfg) { return cfg->height - EDGE_MARGIN; }
+
+static void make_frame(const struct vtp_gesture *g, bool tip, struct vtp_frame *frame) {
+    memset(frame, 0, sizeof(*frame));
+    frame->count = g->fingers;
+    frame->tip = tip;
+    int32_t left = g->x - (g->fingers - 1) * FINGER_SPACING / 2;
+    for (int i = 0; i < g->fingers; i++) {
+        frame->x[i] = left + i * FINGER_SPACING;
+        frame->y[i] = g->y;
+    }
+}
+
+/*
+ * A late burst distorts the speed for a frame or two. Returns the highest or the
+ * lowest of the last three values, to ignore short drops or short peaks.
+ */
+static int32_t lasting_speed(const struct vtp_gesture *g, bool highest) {
+    int32_t result = g->speed;
+    for (int i = 0; i < 2; i++) {
+        int32_t other = g->previous_speeds[i];
+        if (highest ? other > result : other < result) {
+            result = other;
+        }
+    }
+    return result;
+}
+
+/* Start on the side opposite to the motion, to have the longest way to go. */
+static void touch_down(struct vtp_gesture *g, const struct vtp_gesture_config *cfg, uint32_t now) {
+    int32_t left = min_x(g), right = max_x(g, cfg);
+    int32_t top = EDGE_MARGIN, bottom = max_y(cfg);
+
+    g->x = cfg->width / 2;
+    g->y = cfg->height / 2;
+    if (abs(g->pending_y) >= abs(g->pending_x)) {
+        if (g->pending_y != 0) {
+            g->y = g->pending_y > 0 ? top + REVERSE_ROOM : bottom - REVERSE_ROOM;
+        }
+    } else {
+        g->x = g->pending_x > 0 ? left + REVERSE_ROOM : right - REVERSE_ROOM;
+    }
+    g->travel = 0;
+    g->touched_at = now;
+    g->may_coast = false;
+    g->top_speed = lasting_speed(g, false);
+    g->state = VTP_TOUCHING;
+}
+
+static void lift(struct vtp_gesture *g, uint32_t now, enum vtp_gesture_state next) {
+    g->lifted_at = now;
+    g->may_coast = g->travel > 0;
+    g->state = next;
+}
+
+static int32_t coast_limit(const struct vtp_gesture_config *cfg) {
+    return cfg->coast_speed * 100 * VTP_FRAME_MS * VTP_SPEED_FRAMES / 1000;
+}
+
+/* Averaging over several frames hides the bursts from the wireless link. */
+static void measure(struct vtp_gesture *g, int32_t dx, int32_t dy) {
+    int32_t x = abs(dx), y = abs(dy);
+    int32_t step = x > y ? x + y / 2 : y + x / 2;
+
+    g->previous_speeds[1] = g->previous_speeds[0];
+    g->previous_speeds[0] = g->speed;
+    g->speed += step - g->steps[g->step_index];
+    g->steps[g->step_index] = step;
+    g->sum_x += dx - g->steps_x[g->step_index];
+    g->sum_y += dy - g->steps_y[g->step_index];
+    g->steps_x[g->step_index] = dx;
+    g->steps_y[g->step_index] = dy;
+    g->step_index = (g->step_index + 1) % VTP_SPEED_FRAMES;
+}
+
+static bool below_top_speed(const struct vtp_gesture *g, const struct vtp_gesture_config *cfg,
+                            int32_t percent) {
+    return cfg->coast_speed > 0 && g->top_speed >= coast_limit(cfg) &&
+           (int64_t)lasting_speed(g, true) * 100 < (int64_t)g->top_speed * percent;
+}
+
+static bool slowing_down(struct vtp_gesture *g, const struct vtp_gesture_config *cfg) {
+    int32_t speed = lasting_speed(g, false);
+    if (speed > g->top_speed) {
+        g->top_speed = speed;
+    }
+    /* A touch that hardly moved would be a tap, and gives the host no speed. */
+    return g->travel >= TAP_TRAVEL && below_top_speed(g, cfg, cfg->coast_drop_percent);
+}
+
+/*
+ * The ball is moved by hand again. Small motion does not count, because the ball
+ * wobbles after it has stopped.
+ */
+static bool driven(struct vtp_gesture *g, const struct vtp_gesture_config *cfg, uint32_t now) {
+    if (g->speed < g->low_speed) {
+        g->low_speed = g->speed;
+    }
+    if (lasting_speed(g, false) > g->low_speed + g->low_speed / 3 + cfg->coast_stop) {
+        return true;
+    }
+    if (now - g->checked_at >= DRIVEN_MS) {
+        bool steady = g->speed > coast_limit(cfg) / 2 &&
+                      (int64_t)g->speed * 100 >= (int64_t)g->checked_speed * 95;
+        g->checked_at = now;
+        g->checked_speed = g->speed;
+        return steady;
+    }
+    return now - g->lifted_at >= SLOW_DRIVEN_MS && lasting_speed(g, false) > cfg->coast_stop;
+}
+
+/* Continue in the direction of the ball at its top speed. */
+static bool carry(struct vtp_gesture *g, const struct vtp_gesture_config *cfg) {
+    int32_t x = g->x + g->carry_x, y = g->y + g->carry_y;
+    if (g->carry_frames == 0 || x < min_x(g) || x > max_x(g, cfg) || y < EDGE_MARGIN ||
+        y > max_y(cfg)) {
+        return false;
+    }
+    g->carry_frames--;
+    g->x = x;
+    g->y = y;
+    return true;
+}
+
+static void start_carry(struct vtp_gesture *g, const struct vtp_gesture_config *cfg) {
+    int64_t speed = g->speed > 0 ? g->speed : 1;
+    int64_t top = (int64_t)g->top_speed * cfg->coast_boost_percent / 100;
+    g->carry_x = g->sum_x * top / speed / VTP_SPEED_FRAMES;
+    g->carry_y = g->sum_y * top / speed / VTP_SPEED_FRAMES;
+    g->carry_frames = CARRY_FRAMES;
+    g->pending_x = g->pending_y = 0;
+    g->state = VTP_CARRYING;
+}
+
+static void coast(struct vtp_gesture *g, uint32_t now, bool released) {
+    lift(g, now, VTP_COASTING);
+    g->released = released;
+    g->pending_x = g->pending_y = 0;
+    g->low_speed = g->checked_speed = g->speed;
+    g->checked_at = now;
+}
+
+/* Spread bursts from the wireless link over a few frames. */
+static int32_t take_half(int32_t *pending) {
+    int32_t part = (*pending + (*pending > 0) - (*pending < 0)) / 2;
+    *pending -= part;
+    return part;
+}
+
+/* Returns false if the contacts have to be lifted at the edge. */
+static bool move(struct vtp_gesture *g, const struct vtp_gesture_config *cfg) {
+    int32_t rest_x = g->pending_x, rest_y = g->pending_y;
+    int32_t dx = take_half(&rest_x), dy = take_half(&rest_y);
+    int32_t x = clamp(g->x + dx, min_x(g), max_x(g, cfg));
+    int32_t y = clamp(g->y + dy, EDGE_MARGIN, max_y(cfg));
+
+    /* A single step longer than the whole pad is cut at the edge. */
+    if ((x != g->x + dx || y != g->y + dy) && g->travel > 0) {
+        return false;
+    }
+    g->travel += abs(x - g->x) + abs(y - g->y);
+    g->x = x;
+    g->y = y;
+    g->pending_x = rest_x;
+    g->pending_y = rest_y;
+    return true;
+}
+
+void vtp_settle_press(struct vtp_settle *s) { memset(s, 0, sizeof(*s)); }
+
+void vtp_settle_release(struct vtp_settle *s, uint32_t now) {
+    s->settling = s->moved;
+    s->released_at = now;
+}
+
+void vtp_settle_motion(struct vtp_settle *s, uint32_t now) {
+    s->moved = true;
+    s->moved_at = now;
+}
+
+bool vtp_settle_drop(struct vtp_settle *s, uint32_t now, uint32_t rest_ms, uint32_t max_ms) {
+    if (s->settling && (now - s->moved_at >= rest_ms || now - s->released_at >= max_ms)) {
+        s->settling = false;
+    }
+    s->moved_at = now;
+    return s->settling;
+}
+
+void vtp_gesture_reset(struct vtp_gesture *g) { memset(g, 0, sizeof(*g)); }
+
+bool vtp_gesture_step(struct vtp_gesture *g, const struct vtp_gesture_config *cfg, uint32_t now,
+                      uint8_t fingers, int32_t dx, int32_t dy, struct vtp_frame *frame) {
+    bool same_key = fingers == g->fingers;
+
+    measure(g, dx, dy);
+
+    switch (g->state) {
+    case VTP_IDLE:
+        if (fingers == 0) {
+            return false;
+        }
+        g->fingers = fingers;
+        g->pending_x = dx;
+        g->pending_y = dy;
+        g->state = VTP_ARMED;
+        if (g->may_coast && now - g->lifted_at < cfg->inertia_ms) {
+            touch_down(g, cfg, now);
+            make_frame(g, true, frame);
+            return true;
+        }
+        g->may_coast = false;
+        break;
+
+    case VTP_ARMED:
+        if (!same_key) {
+            g->state = VTP_IDLE;
+            return false;
+        }
+        g->pending_x += dx;
+        g->pending_y += dy;
+        break;
+
+    case VTP_TOUCHING:
+        g->pending_x += dx;
+        g->pending_y += dy;
+        if (!same_key) {
+            if (g->travel < TAP_TRAVEL && now - g->touched_at < cfg->min_contact_ms) {
+                g->state = VTP_HOLDING;
+                make_frame(g, true, frame);
+                return true;
+            }
+            make_frame(g, false, frame);
+            if (g->travel > 0 && g->speed > 0) {
+                coast(g, now, true);
+            } else {
+                /* The contacts rested before the lift, so there is no inertia. */
+                lift(g, now, VTP_IDLE);
+                g->may_coast = false;
+            }
+            return true;
+        }
+        if (slowing_down(g, cfg)) {
+            start_carry(g, cfg);
+            carry(g, cfg);
+            make_frame(g, true, frame);
+            return true;
+        }
+        if (!move(g, cfg)) {
+            make_frame(g, false, frame);
+            /* Do not come back from the edge just to coast a moment later. */
+            if (g->travel >= TAP_TRAVEL && below_top_speed(g, cfg, 90)) {
+                coast(g, now, false);
+            } else {
+                lift(g, now, VTP_LIFTED);
+            }
+            return true;
+        }
+        make_frame(g, true, frame);
+        return true;
+
+    case VTP_LIFTED:
+        if (!same_key) {
+            g->state = VTP_IDLE;
+            return false;
+        }
+        g->pending_x += dx;
+        g->pending_y += dy;
+        touch_down(g, cfg, now);
+        make_frame(g, true, frame);
+        return true;
+
+    case VTP_CARRYING:
+        if (same_key && carry(g, cfg)) {
+            make_frame(g, true, frame);
+            return true;
+        }
+        make_frame(g, false, frame);
+        coast(g, now, !same_key);
+        return true;
+
+    case VTP_COASTING:
+        if (fingers != 0 && !same_key) {
+            g->state = VTP_IDLE;
+            return false;
+        }
+        g->released |= fingers == 0;
+        if (cfg->coast_ms > 0 && g->may_coast && now - g->lifted_at >= cfg->coast_ms) {
+            g->pending_x = g->pending_y = 0;
+            touch_down(g, cfg, now);
+            if (fingers == 0) {
+                g->state = VTP_HOLDING;
+            }
+            make_frame(g, true, frame);
+            return true;
+        }
+        /* Pressing the key again stops the inertia, like moving the ball. */
+        if (fingers != 0 && (g->released || driven(g, cfg, now))) {
+            g->pending_x = dx;
+            g->pending_y = dy;
+            touch_down(g, cfg, now);
+            make_frame(g, true, frame);
+            return true;
+        }
+        if (now - g->lifted_at >= cfg->inertia_ms) {
+            g->pending_x = g->pending_y = 0;
+            g->may_coast = false;
+            g->state = fingers != 0 ? VTP_ARMED : VTP_IDLE;
+        }
+        return false;
+
+    case VTP_HOLDING:
+        if (same_key) {
+            g->pending_x = dx;
+            g->pending_y = dy;
+            g->state = VTP_TOUCHING;
+        } else if (now - g->touched_at >= cfg->min_contact_ms) {
+            make_frame(g, false, frame);
+            lift(g, now, VTP_IDLE);
+            /* The contacts rested before the lift, so there is no inertia. */
+            g->may_coast = false;
+            return true;
+        }
+        make_frame(g, true, frame);
+        return true;
+    }
+
+    /* Armed: touch down only once the ball moves. */
+    if (abs(g->pending_x) + abs(g->pending_y) < cfg->start_threshold) {
+        return false;
+    }
+    touch_down(g, cfg, now);
+    make_frame(g, true, frame);
+    return true;
+}
