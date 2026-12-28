@@ -1,0 +1,17 @@
+/*
+ * Copyright (c) 2026 ihiroky
+ *
+ * SPDX-License-Identifier: MIT
+ */
+
+#include <dt-bindings/virtual_touchpad/virtual_touchpad.h>
+
+/ {
+    behaviors {
+        vtp: virtual_touchpad {
+            compatible = "ihiroky,behavior-virtual-touchpad";
+            #binding-cells = <1>;
+            display-name = "Virtual Touchpad";
+        };
+    };
+};

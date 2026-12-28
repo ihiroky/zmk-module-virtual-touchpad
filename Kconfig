@@ -1,0 +1,25 @@
+config ZMK_VIRTUAL_TOUCHPAD
+    bool
+    default y
+    depends on DT_HAS_IHIROKY_INPUT_PROCESSOR_VIRTUAL_TOUCHPAD_ENABLED
+    depends on ZMK_USB && ZMK_POINTING
+    depends on !ZMK_SPLIT || ZMK_SPLIT_ROLE_CENTRAL
+    help
+      Expose a Windows Precision Touchpad over USB and turn trackball motion
+      into virtual finger movement while a virtual touchpad key is held.
+
+if ZMK_VIRTUAL_TOUCHPAD
+
+config ZMK_VIRTUAL_TOUCHPAD_STACK_SIZE
+    int "Stack size of the virtual touchpad work queue"
+    default 1024
+
+config ZMK_VIRTUAL_TOUCHPAD_THREAD_PRIORITY
+    int "Priority of the virtual touchpad work queue"
+    default 5
+
+module = ZMK_VIRTUAL_TOUCHPAD
+module-str = virtual touchpad
+source "subsys/logging/Kconfig.template.log_config"
+
+endif

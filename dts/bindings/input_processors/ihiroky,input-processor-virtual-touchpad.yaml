@@ -1,0 +1,104 @@
+description: |
+  Turns relative motion into virtual fingers on a Windows Precision Touchpad
+  while a virtual touchpad key is held. Motion passes through unchanged when no
+  key is held or the host has not enabled touchpad reporting.
+
+compatible: "ihiroky,input-processor-virtual-touchpad"
+
+include: ip_zero_param.yaml
+
+properties:
+  hid-index:
+    type: int
+    required: true
+    description: Zephyr USB HID instance to use, for example 2 for HID_2
+  width:
+    type: int
+    default: 10160
+    description: Reported touchpad width in 0.01 mm (Windows requires at least 6400)
+  height:
+    type: int
+    default: 6985
+    description: Reported touchpad height in 0.01 mm (Windows requires at least 3200)
+  scale-percent:
+    type: int
+    default: 400
+    description: Finger travel per sensor count, in percent of 0.01 mm
+  swipe-scale-y-percent:
+    type: int
+    default: 100
+    description: |
+      Additional scale for vertical three- and four-finger swipes, in percent of
+      scale-percent
+  invert-x:
+    type: boolean
+    description: Move the fingers left when the ball rolls right
+  invert-y:
+    type: boolean
+    description: Move the fingers up when the ball rolls down
+  zoom-counts:
+    type: int
+    default: 1200
+    description: |
+      Sensor counts of vertical ball motion that double or halve the finger
+      distance while zooming. Less zooms faster.
+  invert-zoom:
+    type: boolean
+    description: Move the fingers apart (zoom in) when the ball rolls down instead of up
+  start-threshold:
+    type: int
+    default: 8
+    description: |
+      Finger travel in 0.01 mm needed before the fingers touch down to scroll.
+      Swipes always need at least 100, so that a wobble does not prevent a tap.
+  min-contact-ms:
+    type: int
+    default: 350
+    description: |
+      A touch that hardly moved is held at least this long before it is lifted,
+      so that Windows does not take it for a two-finger tap (right click)
+  inertia-ms:
+    type: int
+    default: 3000
+    description: |
+      Pressing the key within this time after a lift touches down at once to
+      stop inertial scrolling
+  settle-ms:
+    type: int
+    default: 80
+    description: |
+      After the key is released, motion is dropped until the ball has rested
+      this long, so that it does not interrupt inertial scrolling
+  settle-max-ms:
+    type: int
+    default: 1000
+    description: Motion is dropped for at most this long after the release
+  coast-ms:
+    type: int
+    default: 0
+    description: |
+      Touch down after this time to end inertial scrolling early, for example
+      900. With 0 it goes on until the host ends it.
+  coast-speed:
+    type: int
+    default: 70
+    description: |
+      With the key still held, the fingers are lifted to start inertial
+      scrolling when the ball slows down after the fingers moved at least this
+      fast, in mm/s. 0 disables this.
+  coast-drop-percent:
+    type: int
+    default: 80
+    description: The ball slows down when it is below this part of its top speed
+  coast-boost-percent:
+    type: int
+    default: 100
+    description: |
+      Speed at which inertial scrolling starts, as a part of the ball's top
+      speed. Raise it for longer inertia.
+  coast-stop:
+    type: int
+    default: 100
+    description: |
+      Finger travel in 0.01 mm within about 0.1 s that stops inertial scrolling
+      while the key is held. Less is taken for wobble of the resting ball.
