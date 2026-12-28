@@ -29,8 +29,10 @@ certification status.
   `zmk,input-listener`. It has to report relative motion (`INPUT_REL_X`,
   `INPUT_REL_Y`), with positive values to the right and down.
 - **ZMK on Zephyr 4.1** with the USB device stack that provides `usb_hid`. Built
-  and used with [cormoran/zmk](https://github.com/cormoran/zmk) `main+dya`; other
-  versions are untested.
+  and used with [cormoran/zmk](https://github.com/cormoran/zmk) `main+dya`. The
+  official [zmkfirmware/zmk](https://github.com/zmkfirmware/zmk) `main` probably
+  works as well, because the module uses nothing specific to the fork, but this
+  is untested.
 - **A free USB HID instance and IN endpoint.** The touchpad is a HID interface of
   its own, next to ZMK's keyboard and mouse.
 - On a split keyboard, the module runs on the central. The sensor may be on a
