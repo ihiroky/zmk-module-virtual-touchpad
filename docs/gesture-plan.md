@@ -115,7 +115,10 @@ libinputがピンチと判定するまでの遊びは、拡大で約100〜160カ
 
 ## キー割り当て（決定）
 
-レイヤー6（`/`の長押し）で、Dが`&vtp VTP_SCROLL`、Sが`&vtp VTP_ZOOM`、Eが`&vtp VTP_3F`、Wが`&vtp VTP_4F`。
+レイヤー6（`/`の長押し）で、Jが`&vtp VTP_SCROLL`、Mが`&vtp VTP_ZOOM`、`,`が`&vtp VTP_3F`、`.`が`&vtp VTP_4F`。
+右手だけで操作できるように、2026-12-29に左手側（D、S、E、W）から移した。
+小指で`/`を押さえて親指でボールを回すと、人差し指の内側の列（H、N）は押しにくいので使わない。
+修飾キーは、左手側最下段の`&trans`でベースレイヤーのものを使う。
 Studioで保存した割り当てが優先されるため、反映されないときはStudioで設定する。
 
 ## 実測で分かったこと
@@ -174,8 +177,8 @@ READMEの「Trial build for Rokibo」でビルドする。
 
 | 場所 | ブランチ | 状態 |
 |---|---|---|
-| `zmk-module-virtual-touchpad` | `feat/virtual-touchpad` | 3本指、4本指までコミット済み。GitHubで公開、PRは未作成 |
-| `zmk-config-rokibo_rev2` | `feat/virtual-touchpad` | 3本指、4本指のキー割り当てまでコミット済み。未プッシュ |
+| `zmk-module-virtual-touchpad` | `feat/virtual-touchpad` | 3本指、4本指までコミット済み。GitHubで公開、`main`へのPRを作成済み |
+| `zmk-config-rokibo_rev2` | `feat/virtual-touchpad` | 3本指、4本指のキー割り当てまでコミット済み。右手側への移動は未コミット。未プッシュ |
 
 ドングルには、3本指、4本指を加えた版（`coast-ms`が0、`zoom-counts`が400、`swipe-scale-y-percent`が200）を2026-12-28に書き込んだ。
 ChromeはX11モード（`--ozone-platform=x11`）で起動しているとピンチに反応しない。
