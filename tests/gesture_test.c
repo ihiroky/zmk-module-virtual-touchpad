@@ -6,6 +6,7 @@
  * Runs on the build host. With "descriptor", prints the report descriptor.
  */
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,6 +15,9 @@
 #include "../src/gesture.h"
 
 #define FRAME_MS 8
+#define NONE VTP_MODE_NONE
+#define SCROLL VTP_MODE_SCROLL
+#define ZOOM VTP_MODE_ZOOM
 
 static struct vtp_gesture_config cfg = {
     .width = 20000, .height = 16000, .start_threshold = 8, .min_contact_ms = 350, .inertia_ms = 3000,
@@ -27,6 +31,8 @@ static uint32_t now;
 static bool touching;
 static int touches, lifts, last_y, moved_y;
 static uint32_t down_at, contact_ms;
+static int still_frames;    /* reports without motion so far */
+static double zoomed, last_spread; /* sum of log2 of the zoom factors */
 
 #define CHECK(cond)                                                                                \
     do {                                                                                           \
@@ -41,13 +47,14 @@ static void begin(void) {
     now = 1000;
     touching = false;
     touches = lifts = moved_y = 0;
+    zoomed = 0;
 }
 
 /* Steps once and checks the rules every report has to follow. */
-static bool step(uint8_t fingers, int dx, int dy) {
+static bool step(enum vtp_mode mode, int dx, int dy) {
     struct vtp_frame before = f;
     now += FRAME_MS;
-    bool sent = vtp_gesture_step(&g, &cfg, now, fingers, dx, dy, &f);
+    bool sent = vtp_gesture_step(&g, &cfg, now, mode, dx, dy, &f);
     if (!sent) {
         CHECK(!touching); /* contacts are reported in every frame while down */
         return false;
@@ -59,10 +66,13 @@ static bool step(uint8_t fingers, int dx, int dy) {
     if (f.tip && !touching) {
         touches++;
         down_at = now;
+        still_frames = 0;
     } else {
         CHECK(touching);
         if (f.tip) {
             moved_y += f.y[0] - last_y;
+            zoomed += log2((f.x[1] - f.x[0]) / last_spread);
+            still_frames = memcmp(f.x, before.x, sizeof(f.x)) == 0 ? still_frames + 1 : 0;
         } else {
             lifts++;
             contact_ms = now - down_at;
@@ -72,79 +82,80 @@ static bool step(uint8_t fingers, int dx, int dy) {
     }
     touching = f.tip;
     last_y = f.y[0];
+    last_spread = f.x[1] - f.x[0];
     return true;
 }
 
-static void run(int frames, uint8_t fingers, int dx, int dy) {
+static void run(int frames, enum vtp_mode mode, int dx, int dy) {
     while (frames-- > 0) {
-        step(fingers, dx, dy);
+        step(mode, dx, dy);
     }
 }
 
 static void test_key_without_motion(void) {
     begin();
-    run(100, 2, 0, 0);
-    run(10, 0, 0, 0);
+    run(100, SCROLL, 0, 0);
+    run(10, NONE, 0, 0);
     CHECK(touches == 0);
 }
 
 static void test_scroll_and_release(void) {
     begin();
-    run(20, 2, 0, 100);
+    run(20, SCROLL, 0, 100);
     CHECK(touches == 1 && lifts == 0 && moved_y > 1500);
-    step(0, 0, 0);
+    step(NONE, 0, 0);
     CHECK(lifts == 1); /* lifted at once, to keep the speed for inertia */
-    run(10, 0, 0, 0);
+    run(10, NONE, 0, 0);
     CHECK(touches == 1);
 }
 
 static void test_rest_keeps_reporting(void) {
     begin();
-    run(10, 2, 0, 50); /* too slow for inertia */
-    run(200, 2, 0, 0);
+    run(10, SCROLL, 0, 50); /* too slow for inertia */
+    run(200, SCROLL, 0, 0);
     CHECK(touching && lifts == 0 && moved_y == 500);
 }
 
 static void test_small_motion_is_no_tap(void) {
     begin();
-    step(2, 0, 20);
-    run(100, 0, 0, 0);
+    step(SCROLL, 0, 20);
+    run(100, NONE, 0, 0);
     CHECK(touches == 1 && lifts == 1 && contact_ms >= 350);
 }
 
 static void test_edge(int dy) {
     begin();
-    run(1500, 2, 0, dy);
+    run(1500, SCROLL, 0, dy);
     CHECK(touches > 3 && lifts == touches - 1);
     /* No motion is lost by returning from the edge, only delayed. */
-    run(30, 2, 0, 0);
+    run(30, SCROLL, 0, 0);
     CHECK(moved_y == 1500 * dy);
 }
 
 static void test_press_stops_inertia(void) {
     begin();
-    run(20, 2, 0, 100);
-    step(0, 0, 0);
-    run(20, 0, 0, 0);
-    CHECK(step(2, 0, 0) && touches == 2);
-    run(100, 0, 0, 0);
+    run(20, SCROLL, 0, 100);
+    step(NONE, 0, 0);
+    run(20, NONE, 0, 0);
+    CHECK(step(SCROLL, 0, 0) && touches == 2);
+    run(100, NONE, 0, 0);
     CHECK(lifts == 2 && contact_ms >= 350);
-    CHECK(!step(2, 0, 0));
+    CHECK(!step(SCROLL, 0, 0));
 }
 
 static void test_inertia_expires(void) {
     begin();
-    run(20, 2, 0, 100);
-    step(0, 0, 0);
-    run(400, 0, 0, 0);
-    CHECK(!step(2, 0, 0));
+    run(20, SCROLL, 0, 100);
+    step(NONE, 0, 0);
+    run(400, NONE, 0, 0);
+    CHECK(!step(SCROLL, 0, 0));
 }
 
 static void test_press_again_while_holding(void) {
     begin();
-    step(2, 0, 20);
-    run(5, 0, 0, 0);
-    run(10, 2, 0, 100);
+    step(SCROLL, 0, 20);
+    run(5, NONE, 0, 0);
+    run(10, SCROLL, 0, 100);
     CHECK(touches == 1 && lifts == 0 && moved_y > 0);
 }
 
@@ -153,22 +164,22 @@ static void push(int top) {
     static const int percent[] = {10, 35, 60, 80, 90, 100, 100, 100, 100, 95, 85, 80, 75,
                                   70, 62, 55, 48, 42, 36, 30, 25, 20, 16, 12, 9,  6,  3};
     for (unsigned i = 0; i < sizeof(percent) / sizeof(percent[0]); i++) {
-        step(2, 0, top * percent[i] / 100);
+        step(SCROLL, 0, top * percent[i] / 100);
     }
 }
 
 static void test_coast_after_push(void) {
     begin();
     push(200);
-    run(20, 2, 0, 0);
+    run(20, SCROLL, 0, 0);
     CHECK(touches == 1 && lifts == 1 && g.state == VTP_COASTING);
     /* A resting ball wobbles by a count or two, which must not stop the inertia. */
     for (int i = 0; i < 60; i++) {
-        step(2, 0, i % 6 == 0 ? 4 : i % 6 == 3 ? -4 : 0);
+        step(SCROLL, 0, i % 6 == 0 ? 4 : i % 6 == 3 ? -4 : 0);
     }
     CHECK(touches == 1);
     /* Moving the ball on purpose does. */
-    run(12, 2, 0, 20);
+    run(12, SCROLL, 0, 20);
     CHECK(touches == 2 && touching);
 }
 
@@ -178,7 +189,7 @@ static void test_speed_at_lift(void) {
     int n = 0;
     y[n++] = 0;
     for (int i = 0; i < 60 && lifts == 0; i++) {
-        step(2, 0, i < 6 ? 30 * i : i < 12 ? 180 : i < 30 ? 180 - 10 * (i - 12) : 0);
+        step(SCROLL, 0, i < 6 ? 30 * i : i < 12 ? 180 : i < 30 ? 180 - 10 * (i - 12) : 0);
         if (touching) {
             y[n++] = last_y;
         }
@@ -192,25 +203,25 @@ static void test_coasting_ends(void) {
     begin();
     push(200);
     while (touching) {
-        step(2, 0, 0);
+        step(SCROLL, 0, 0);
     }
     uint32_t start = now;
     while (!touching && now - start < 5000) {
-        step(2, 0, 0);
+        step(SCROLL, 0, 0);
     }
     CHECK(touches == 2 && now - start >= 900 && now - start < 920);
-    run(100, 2, 0, 0);
+    run(100, SCROLL, 0, 0);
     CHECK(touching && lifts == 1);
-    run(100, 0, 0, 0);
+    run(100, NONE, 0, 0);
     CHECK(lifts == 2 && g.state == VTP_IDLE);
 }
 
 static void test_coasting_without_limit(void) {
     cfg.coast_ms = 0;
-    for (int held = 0; held <= 2; held += 2) {
+    for (int held = 0; held <= 1; held++) {
         begin();
         push(200);
-        run(700, held, 0, 0);
+        run(700, held ? SCROLL : NONE, 0, 0);
         CHECK(touches == 1 && lifts == 1 && g.state == (held ? VTP_ARMED : VTP_IDLE));
     }
     cfg.coast_ms = 900;
@@ -219,33 +230,33 @@ static void test_coasting_without_limit(void) {
 static void test_push_again_while_coasting(void) {
     begin();
     push(200);
-    run(5, 2, 0, 0); /* still carrying when the ball stops */
+    run(5, SCROLL, 0, 0); /* still carrying when the ball stops */
     CHECK(!touching);
     push(-200);
     CHECK(touches == 2);
-    run(20, 2, 0, 0);
+    run(20, SCROLL, 0, 0);
     CHECK(lifts == 2);
 }
 
 static void test_release_while_carrying(void) {
     begin();
     for (int i = 0; i < 60 && g.state != VTP_CARRYING; i++) {
-        step(2, 0, i < 10 ? 200 : 100);
+        step(SCROLL, 0, i < 10 ? 200 : 100);
     }
     CHECK(g.state == VTP_CARRYING);
-    step(0, 0, 0);
+    step(NONE, 0, 0);
     CHECK(lifts == 1 && g.state == VTP_COASTING);
     /* The inertia ends in time without the key, too, and not by a tap. */
-    run(110, 0, 0, 0);
+    run(110, NONE, 0, 0);
     CHECK(!touching);
-    run(100, 0, 0, 0);
+    run(100, NONE, 0, 0);
     CHECK(touches == 2 && lifts == 2 && contact_ms >= 350 && g.state == VTP_IDLE);
 }
 
 static void test_steady_after_slowing(void) {
     begin();
-    run(12, 2, 0, 200);
-    run(60, 2, 0, 120);
+    run(12, SCROLL, 0, 200);
+    run(60, SCROLL, 0, 120);
     CHECK(touches >= 2 && g.state != VTP_COASTING);
 }
 
@@ -258,7 +269,7 @@ static void test_bursts_are_not_slowing(void) {
         for (int i = 0; i < 100; i++) {
             late += 90 + rand() % 21;
             bool deliver = i % 3 == 2 || rand() % 3 != 0;
-            step(2, 0, deliver ? late : 0);
+            step(SCROLL, 0, deliver ? late : 0);
             late = deliver ? 0 : late;
             CHECK(g.state != VTP_COASTING && g.state != VTP_CARRYING);
         }
@@ -267,11 +278,11 @@ static void test_bursts_are_not_slowing(void) {
 
 static void test_slow_scroll_does_not_coast(void) {
     begin();
-    run(20, 2, 0, 50);
+    run(20, SCROLL, 0, 50);
     for (int i = 50; i > 0; i--) {
-        step(2, 0, 50 * i / 50);
+        step(SCROLL, 0, 50 * i / 50);
     }
-    run(100, 2, 0, 0);
+    run(100, SCROLL, 0, 0);
     CHECK(touching && lifts == 0);
 }
 
@@ -307,14 +318,119 @@ static void test_settle(void) {
     CHECK(!vtp_settle_drop(&s, 4001, 80, 1000));
 }
 
+static bool near(double a, double b, double tolerance) { return fabs(a - b) <= tolerance; }
+
+static void test_zoom_factor(void) {
+    /* The same motion zooms by the same factor, wherever the fingers are. */
+    begin();
+    for (int i = 0; i < 3; i++) {
+        double before = zoomed;
+        run(20, ZOOM, 0, VTP_ZOOM_DOUBLE / 2 / 20);
+        run(20, ZOOM, 0, 0);
+        CHECK(near(zoomed - before, 0.5, 0.002));
+        CHECK(near((f.x[0] + f.x[1]) / 2.0, cfg.width / 2, 1) && f.y[0] == cfg.height / 2);
+        CHECK(f.y[1] == f.y[0] && touches == 1);
+    }
+    /* The way back returns to the start. */
+    run(60, ZOOM, 0, -VTP_ZOOM_DOUBLE / 40);
+    run(20, ZOOM, 0, 0);
+    CHECK(near(zoomed, 0, 0.002) && touches == 1 && lifts == 0);
+
+    /* It does not matter how the motion is split over the frames. */
+    for (int split = 1; split <= 256; split *= 4) {
+        begin();
+        run(split, ZOOM, 0, VTP_ZOOM_DOUBLE / split);
+        run(30, ZOOM, 0, 0);
+        CHECK(near(zoomed, 1, 0.002));
+    }
+}
+
+static void test_zoom_over_the_edge(int dy) {
+    begin();
+    run(1000, ZOOM, 0, dy);
+    CHECK(touches > 3);
+    run(100, ZOOM, 0, 0);
+    CHECK(near(zoomed, 1000.0 * dy / VTP_ZOOM_DOUBLE, 0.01));
+    CHECK(touching && lifts == touches - 1);
+}
+
+static void test_zoom_rests_before_lift(void) {
+    begin();
+    run(30, ZOOM, 0, 2000);
+    for (int i = 0; i < 10 && touching; i++) {
+        step(NONE, 0, 0);
+    }
+    CHECK(lifts == 1 && still_frames >= 3 && g.state == VTP_IDLE);
+    /* There is no inertia to stop. */
+    run(50, ZOOM, 0, 0);
+    CHECK(touches == 1);
+}
+
+static void test_zoom_ignores_the_rest(void) {
+    begin();
+    run(100, ZOOM, 500, 0);
+    for (int i = 0; i < 100; i++) { /* the ball wobbles by a count or two */
+        step(ZOOM, 0, i % 6 == 0 ? 109 : i % 6 == 3 ? -109 : 0);
+    }
+    CHECK(touches == 0);
+    /* A touch that hardly moves is no tap. */
+    step(ZOOM, 0, 500);
+    run(100, NONE, 0, 0);
+    CHECK(touches == 1 && lifts == 1 && contact_ms >= 350);
+    /* A push that stops does not coast. */
+    begin();
+    run(20, ZOOM, 0, 3000);
+    run(500, ZOOM, 0, 0);
+    CHECK(touches == 1 && touching);
+}
+
+static void test_zoom_reverses_at_the_edge(void) {
+    begin();
+    step(ZOOM, 0, 500);
+    /* Closes completely, then opens again before the lift. */
+    while (g.state != VTP_RESTING) {
+        step(ZOOM, 0, -4000);
+    }
+    run(20, ZOOM, 0, 4000);
+    CHECK(touches == 1 && lifts == 0 && g.state == VTP_TOUCHING);
+}
+
+static void test_switch_between_modes(void) {
+    begin();
+    run(20, SCROLL, 0, 100);
+    step(NONE, 0, 0);
+    CHECK(lifts == 1);
+    /* The zoom key stops the inertia, too, and zooms both ways from there. */
+    run(3, ZOOM, 0, 0);
+    CHECK(touches == 2 && touching);
+    run(20, ZOOM, 0, 2000);
+    run(20, ZOOM, 0, -2000);
+    CHECK(touches == 2);
+    /* Directly to the other key: the zoom ends first. */
+    run(20, SCROLL, 0, 100);
+    CHECK(touches == 3 && lifts == 2 && touching);
+    CHECK(f.x[1] - f.x[0] == 1800);
+}
+
+static void test_zoom_on_a_small_pad(void) {
+    struct vtp_gesture_config saved = cfg;
+    cfg.width = 6400;
+    cfg.height = 3200;
+    test_zoom_over_the_edge(2000);
+    test_zoom_over_the_edge(-2000);
+    cfg = saved;
+}
+
 static void test_random(void) {
     begin();
     srand(1);
     for (int i = 0; i < 1000000; i++) {
-        uint8_t fingers = (i / 50 + rand() % 2) % 3 ? 2 : 0;
-        step(fingers, rand() % 4001 - 2000, rand() % 20001 - 10000);
+        static const enum vtp_mode modes[] = {NONE, SCROLL, SCROLL, ZOOM, NONE, ZOOM, SCROLL};
+        enum vtp_mode mode = modes[(i / 50 + rand() % 2) % 7];
+        int range = mode == ZOOM ? 100000 : 10000;
+        step(mode, rand() % 4001 - 2000, rand() % (2 * range + 1) - range);
     }
-    run(200, 0, 0, 0);
+    run(200, NONE, 0, 0);
     CHECK(!touching && touches == lifts && g.state == VTP_IDLE);
 }
 
@@ -348,6 +464,14 @@ int main(int argc, char **argv) {
     test_inertia_expires();
     test_press_again_while_holding();
     test_settle();
+    test_zoom_factor();
+    test_zoom_over_the_edge(2000);
+    test_zoom_over_the_edge(-2000);
+    test_zoom_rests_before_lift();
+    test_zoom_ignores_the_rest();
+    test_zoom_reverses_at_the_edge();
+    test_switch_between_modes();
+    test_zoom_on_a_small_pad();
     test_random();
     printf("ok\n");
     return 0;

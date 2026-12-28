@@ -1,7 +1,7 @@
 # zmk-module-virtual-touchpad
 
 Prototype. Turns trackball motion into virtual fingers on a Windows Precision
-Touchpad, so that Windows does the scrolling: smooth, with inertia. The cursor
+Touchpad, so that Windows does the scrolling, smooth and with inertia, and the zooming. The cursor
 stays a normal mouse. USB only.
 
 While `&vtp VTP_SCROLL` is held, two fingers follow the ball. They touch down
@@ -14,13 +14,19 @@ again, which stops the inertia, when the ball is moved again. A ball that merely
 stops does not end the inertia. Set `coast-ms` to end it
 after a fixed time.
 
+While `&vtp VTP_ZOOM` is held, two fingers move apart when the ball rolls up and
+together when it rolls down. Sideways motion is ignored. Equal motion zooms by
+equal factors; `zoom-counts` sets how much motion doubles the distance, and
+`invert-zoom` swaps the directions. There is no inertia. When the fingers cannot
+move any further, they rest, are lifted and put back.
+
 After the release, motion is dropped until the ball comes to rest, so that the
 cursor does not interrupt inertial scrolling.
 
 If the host has not enabled touchpad reporting, or USB is not the selected
 output, motion passes through to the next input processor.
 
-`VTP_ZOOM`, `VTP_3F` and `VTP_4F` are reserved and do nothing yet.
+`VTP_3F` and `VTP_4F` are reserved and do nothing yet.
 
 ## Usage
 
@@ -49,8 +55,8 @@ CONFIG_HID_INTERRUPT_EP_MPS=64
 };
 ```
 
-Put it first, so that it gets the raw motion. The properties for scale, pad size
-and tap avoidance are described in the
+Put it first, so that it gets the raw motion. The properties for scale, zoom, pad
+size and tap avoidance are described in the
 [binding](dts/bindings/input_processors/ihiroky,input-processor-virtual-touchpad.yaml).
 
 The device is not certified by Microsoft and reports the default
@@ -64,7 +70,8 @@ certification status.
 `tests/emulate.py` creates the touchpad on Linux through `/dev/uhid`, without a
 keyboard, and checks how the kernel and libinput read it. It covers neither the
 USB code of the firmware nor Windows' own behavior. With `--visible` the desktop
-sees the scrolling as well.
+sees the scrolling and zooming as well. A text argument selects scenarios by name,
+for example `tests/emulate.py --visible zoom`.
 
 ## Trial build for Rokibo
 

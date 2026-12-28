@@ -21,6 +21,11 @@ static const struct behavior_parameter_value_metadata modes[] = {
         .type = BEHAVIOR_PARAMETER_VALUE_TYPE_VALUE,
         .value = VTP_SCROLL,
     },
+    {
+        .display_name = "Pinch Zoom",
+        .type = BEHAVIOR_PARAMETER_VALUE_TYPE_VALUE,
+        .value = VTP_ZOOM,
+    },
 };
 
 static const struct behavior_parameter_metadata_set mode_set = {
@@ -35,22 +40,18 @@ static const struct behavior_parameter_metadata metadata = {
 
 #endif
 
-static uint8_t fingers_for(uint32_t mode) { return mode == VTP_SCROLL ? 2 : 0; }
-
 static int on_pressed(struct zmk_behavior_binding *binding,
                       struct zmk_behavior_binding_event event) {
-    uint8_t fingers = fingers_for(binding->param1);
-    if (IS_ENABLED(CONFIG_ZMK_VIRTUAL_TOUCHPAD) && fingers > 0) {
-        virtual_touchpad_hold(fingers);
+    if (IS_ENABLED(CONFIG_ZMK_VIRTUAL_TOUCHPAD)) {
+        virtual_touchpad_hold(binding->param1);
     }
     return ZMK_BEHAVIOR_OPAQUE;
 }
 
 static int on_released(struct zmk_behavior_binding *binding,
                        struct zmk_behavior_binding_event event) {
-    uint8_t fingers = fingers_for(binding->param1);
-    if (IS_ENABLED(CONFIG_ZMK_VIRTUAL_TOUCHPAD) && fingers > 0) {
-        virtual_touchpad_release(fingers);
+    if (IS_ENABLED(CONFIG_ZMK_VIRTUAL_TOUCHPAD)) {
+        virtual_touchpad_release(binding->param1);
     }
     return ZMK_BEHAVIOR_OPAQUE;
 }

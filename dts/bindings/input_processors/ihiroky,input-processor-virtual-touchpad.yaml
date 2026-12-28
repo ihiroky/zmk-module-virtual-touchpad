@@ -30,10 +30,19 @@ properties:
   invert-y:
     type: boolean
     description: Move the fingers up when the ball rolls down
+  zoom-counts:
+    type: int
+    default: 1200
+    description: |
+      Sensor counts of vertical ball motion that double or halve the finger
+      distance while zooming. Less zooms faster.
+  invert-zoom:
+    type: boolean
+    description: Move the fingers apart (zoom in) when the ball rolls down instead of up
   start-threshold:
     type: int
     default: 8
-    description: Finger travel in 0.01 mm needed before the fingers touch down
+    description: Finger travel in 0.01 mm needed before the fingers touch down to scroll
   min-contact-ms:
     type: int
     default: 350

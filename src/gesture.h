@@ -15,6 +15,8 @@
 #define VTP_MAX_CONTACTS 5
 #define VTP_FRAME_MS 8
 #define VTP_SPEED_FRAMES 12
+/* Zoom motion that doubles the distance of the fingers. */
+#define VTP_ZOOM_DOUBLE 65536
 
 struct vtp_gesture_config {
     int32_t width;
@@ -29,6 +31,13 @@ struct vtp_gesture_config {
     int32_t coast_stop;          /* motion within the speed window that ends coasting */
 };
 
+/* What the held key turns ball motion into. */
+enum vtp_mode {
+    VTP_MODE_NONE, /* no key held */
+    VTP_MODE_SCROLL,
+    VTP_MODE_ZOOM,
+};
+
 enum vtp_gesture_state {
     VTP_IDLE,     /* no key held, no contact */
     VTP_ARMED,    /* key held, waiting for motion */
@@ -37,12 +46,14 @@ enum vtp_gesture_state {
     VTP_CARRYING, /* key held, contacts move on at the top speed for a moment */
     VTP_COASTING, /* contacts up while the host scrolls by inertia */
     VTP_HOLDING,  /* key released, contacts kept down to avoid a tap */
+    VTP_RESTING,  /* contacts at rest before the lift, so that a zoom ends without a fling */
 };
 
 struct vtp_gesture {
     enum vtp_gesture_state state;
-    uint8_t fingers;
+    enum vtp_mode mode; /* of the current or the last gesture */
     int32_t x, y;             /* center of the contacts */
+    int32_t spread;           /* zoom: distance of the contacts, see spread_length() */
     int32_t pending_x, pending_y;
     int32_t travel;
     uint32_t touched_at;
@@ -54,6 +65,7 @@ struct vtp_gesture {
     int32_t sum_x, sum_y;
     int32_t carry_x, carry_y;
     uint8_t carry_frames;
+    uint8_t rest_frames;
     uint8_t step_index;
     int32_t speed, previous_speeds[2];
     int32_t top_speed, low_speed;
@@ -91,8 +103,11 @@ bool vtp_settle_drop(struct vtp_settle *s, uint32_t now, uint32_t rest_ms, uint3
 void vtp_gesture_reset(struct vtp_gesture *g);
 
 /*
- * Advance by one frame. fingers is the number requested by the held key, or 0.
+ * Advance by one frame. mode is the one of the held key.
  * Returns true if *frame must be reported.
+ *
+ * To scroll, dx and dy are the finger travel in 0.01 mm. To zoom, dx is ignored
+ * and dy is in units of VTP_ZOOM_DOUBLE; positive values move the fingers apart.
  */
 bool vtp_gesture_step(struct vtp_gesture *g, const struct vtp_gesture_config *cfg, uint32_t now,
-                      uint8_t fingers, int32_t dx, int32_t dy, struct vtp_frame *frame);
+                      enum vtp_mode mode, int32_t dx, int32_t dy, struct vtp_frame *frame);

@@ -8,7 +8,8 @@
 
 /* Two fingers moving together. */
 #define VTP_SCROLL 0
-/* Reserved for later stages; the behavior ignores them for now. */
+/* Two fingers moving apart or together. */
 #define VTP_ZOOM 1
+/* Reserved for later stages; they do nothing for now. */
 #define VTP_3F 2
 #define VTP_4F 3

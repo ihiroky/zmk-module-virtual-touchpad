@@ -15,6 +15,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
+#include <dt-bindings/virtual_touchpad/virtual_touchpad.h>
 #include <virtual_touchpad/virtual_touchpad.h>
 
 #include "gesture.h"
@@ -33,6 +34,9 @@ BUILD_ASSERT(DT_INST_PROP(0, scale_percent) > 0 && DT_INST_PROP(0, scale_percent
 BUILD_ASSERT(DT_INST_PROP(0, coast_speed) >= 0 && DT_INST_PROP(0, coast_speed) <= 2000,
              "coast-speed is out of range");
 
+BUILD_ASSERT(DT_INST_PROP(0, zoom_counts) >= 50 && DT_INST_PROP(0, zoom_counts) <= 20000,
+             "zoom-counts is out of range");
+
 #define FRAME_INTERVAL K_MSEC(VTP_FRAME_MS)
 
 static const struct vtp_gesture_config gesture_config = {
@@ -50,7 +54,7 @@ static const struct vtp_gesture_config gesture_config = {
 
 /* Shared between the input thread, the behavior and the frame work. */
 static struct k_spinlock lock;
-static uint8_t held_fingers;
+static enum vtp_mode held_mode;
 static int32_t motion_x, motion_y; /* sensor counts */
 static struct vtp_settle settle;
 
@@ -58,7 +62,7 @@ static struct vtp_settle settle;
 static struct vtp_gesture gesture;
 static struct vtp_frame frame;
 static bool frame_unsent;
-static int32_t remainder_x, remainder_y;
+static int32_t remainder_x, remainder_y, remainder_zoom;
 
 static K_THREAD_STACK_DEFINE(work_queue_stack, CONFIG_ZMK_VIRTUAL_TOUCHPAD_STACK_SIZE);
 static struct k_work_q work_queue;
@@ -70,11 +74,27 @@ static K_TIMER_DEFINE(frame_timer, frame_tick, NULL);
 
 static void frame_tick(struct k_timer *timer) { k_work_submit_to_queue(&work_queue, &frame_work); }
 
-void virtual_touchpad_hold(uint8_t fingers) {
+static enum vtp_mode to_mode(uint32_t binding_mode) {
+    switch (binding_mode) {
+    case VTP_SCROLL:
+        return VTP_MODE_SCROLL;
+    case VTP_ZOOM:
+        return VTP_MODE_ZOOM;
+    default:
+        return VTP_MODE_NONE;
+    }
+}
+
+void virtual_touchpad_hold(uint32_t binding_mode) {
+    enum vtp_mode mode = to_mode(binding_mode);
     bool start;
+
+    if (mode == VTP_MODE_NONE) {
+        return;
+    }
     K_SPINLOCK(&lock) {
-        start = held_fingers == 0;
-        held_fingers = fingers;
+        start = held_mode == VTP_MODE_NONE;
+        held_mode = mode;
         motion_x = 0;
         motion_y = 0;
         vtp_settle_press(&settle);
@@ -84,11 +104,16 @@ void virtual_touchpad_hold(uint8_t fingers) {
     }
 }
 
-void virtual_touchpad_release(uint8_t fingers) {
+void virtual_touchpad_release(uint32_t binding_mode) {
+    enum vtp_mode mode = to_mode(binding_mode);
+
+    if (mode == VTP_MODE_NONE) {
+        return;
+    }
     K_SPINLOCK(&lock) {
         /* Another key may have taken over in the meantime. */
-        if (held_fingers == fingers) {
-            held_fingers = 0;
+        if (held_mode == mode) {
+            held_mode = VTP_MODE_NONE;
             vtp_settle_release(&settle, k_uptime_get_32());
         }
     }
@@ -100,8 +125,16 @@ static int32_t scale(int32_t counts, bool invert, int32_t *remainder) {
     return value / 100;
 }
 
+/* Rolling the ball away, which counts down, moves the fingers apart. */
+static int32_t scale_zoom(int32_t counts) {
+    int64_t value = (int64_t)counts * VTP_ZOOM_DOUBLE * (DT_INST_PROP(0, invert_zoom) ? 1 : -1) +
+                    remainder_zoom;
+    remainder_zoom = value % DT_INST_PROP(0, zoom_counts);
+    return value / DT_INST_PROP(0, zoom_counts);
+}
+
 static void frame_work_handler(struct k_work *work) {
-    uint8_t fingers;
+    enum vtp_mode mode;
     int32_t x, y;
 
     if (!vtp_usb_ready()) {
@@ -111,7 +144,7 @@ static void frame_work_handler(struct k_work *work) {
         K_SPINLOCK(&lock) {
             motion_x = 0;
             motion_y = 0;
-            if (held_fingers == 0) {
+            if (held_mode == VTP_MODE_NONE) {
                 k_timer_stop(&frame_timer);
             }
         }
@@ -124,21 +157,22 @@ static void frame_work_handler(struct k_work *work) {
     }
 
     K_SPINLOCK(&lock) {
-        fingers = held_fingers;
+        mode = held_mode;
         x = motion_x;
         y = motion_y;
         motion_x = 0;
         motion_y = 0;
         /* Stop inside the lock, so that a new key press restarts the timer after this. */
-        if (fingers == 0 && gesture.state == VTP_IDLE) {
+        if (mode == VTP_MODE_NONE && gesture.state == VTP_IDLE) {
             k_timer_stop(&frame_timer);
         }
     }
 
     enum vtp_gesture_state previous = gesture.state;
     x = scale(x, DT_INST_PROP(0, invert_x), &remainder_x);
-    y = scale(y, DT_INST_PROP(0, invert_y), &remainder_y);
-    if (vtp_gesture_step(&gesture, &gesture_config, k_uptime_get_32(), fingers, x, y, &frame)) {
+    y = mode == VTP_MODE_ZOOM ? scale_zoom(y)
+                              : scale(y, DT_INST_PROP(0, invert_y), &remainder_y);
+    if (vtp_gesture_step(&gesture, &gesture_config, k_uptime_get_32(), mode, x, y, &frame)) {
         frame_unsent = vtp_usb_send(&frame) != 0;
     }
     if (gesture.state != previous) {
@@ -158,8 +192,8 @@ static int handle_event(const struct device *dev, struct input_event *event, uin
     bool ready = in_report || vtp_usb_ready();
     K_SPINLOCK(&lock) {
         if (!in_report) {
-            capturing = ready && held_fingers != 0;
-            dropping = ready && held_fingers == 0 &&
+            capturing = ready && held_mode != VTP_MODE_NONE;
+            dropping = ready && held_mode == VTP_MODE_NONE &&
                        vtp_settle_drop(&settle, k_uptime_get_32(), DT_INST_PROP(0, settle_ms),
                                        DT_INST_PROP(0, settle_max_ms));
         }

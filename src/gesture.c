@@ -27,12 +27,34 @@
 /* Slower motion that goes on this long is meant to scroll. */
 #define SLOW_DRIVEN_MS 1000
 
+/* Distance of the fingers while zooming. */
+#define ZOOM_MIN_SPREAD 1500
+#define ZOOM_MAX_SPREAD 15000
+/* Room to reverse the direction right after touching down. */
+#define ZOOM_REVERSE_ROOM (VTP_ZOOM_DOUBLE / 4)
+/*
+ * Zooming in starts at 50 mm. The closer the fingers are, the less each of them
+ * moves; from 30 mm libinput takes a slow pinch for scrolling.
+ */
+#define ZOOM_IN_START (VTP_ZOOM_DOUBLE * 174 / 100)
+/* Zoom motion needed before the fingers touch down: more than a wobble. */
+#define ZOOM_START (VTP_ZOOM_DOUBLE / 256)
+/* Frames without motion before the lift. */
+#define ZOOM_REST_FRAMES 3
+
 static int32_t clamp(int32_t value, int32_t min, int32_t max) {
     return value < min ? min : value > max ? max : value;
 }
 
+static const struct {
+    uint8_t fingers;
+} modes[] = {
+    [VTP_MODE_SCROLL] = {.fingers = 2},
+    [VTP_MODE_ZOOM] = {.fingers = 2},
+};
+
 static int32_t min_x(const struct vtp_gesture *g) {
-    return EDGE_MARGIN + (g->fingers - 1) * FINGER_SPACING / 2;
+    return EDGE_MARGIN + (modes[g->mode].fingers - 1) * FINGER_SPACING / 2;
 }
 
 static int32_t max_x(const struct vtp_gesture *g, const struct vtp_gesture_config *cfg) {
@@ -41,13 +63,45 @@ static int32_t max_x(const struct vtp_gesture *g, const struct vtp_gesture_confi
 
 static int32_t max_y(const struct vtp_gesture_config *cfg) { return cfg->height - EDGE_MARGIN; }
 
+/*
+ * The zoom factor is the ratio of the finger distances, so g->spread holds the
+ * logarithm: equal steps zoom by equal factors, and motion back and forth
+ * cancels out. Returns ZOOM_MIN_SPREAD * 2^(spread / VTP_ZOOM_DOUBLE).
+ */
+static int32_t spread_length(int32_t spread) {
+    /* 2^(i / 16) * 2^14 */
+    static const uint16_t powers[] = {16384, 17109, 17867, 18658, 19484, 20347, 21247, 22188, 23170,
+                                      24196, 25268, 26386, 27554, 28774, 30048, 31379, 32768};
+    int32_t part = spread % VTP_ZOOM_DOUBLE;
+    int32_t i = part / 4096, rest = part % 4096;
+    int64_t power = (int64_t)powers[i] * 4096 + (powers[i + 1] - powers[i]) * rest; /* 2^26 = 1 */
+    return ((ZOOM_MIN_SPREAD * power << (spread / VTP_ZOOM_DOUBLE)) + (1 << 25)) >> 26;
+}
+
+/* The largest spread that fits on the pad. */
+static int32_t max_spread(const struct vtp_gesture_config *cfg) {
+    int32_t room = cfg->width - 2 * EDGE_MARGIN;
+    int32_t length = room < ZOOM_MAX_SPREAD ? room : ZOOM_MAX_SPREAD;
+    int32_t low = 0, high = 4 * VTP_ZOOM_DOUBLE;
+    while (high - low > 1) {
+        int32_t middle = (low + high) / 2;
+        if (spread_length(middle) <= length) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    return low;
+}
+
 static void make_frame(const struct vtp_gesture *g, bool tip, struct vtp_frame *frame) {
     memset(frame, 0, sizeof(*frame));
-    frame->count = g->fingers;
+    frame->count = modes[g->mode].fingers;
     frame->tip = tip;
-    int32_t left = g->x - (g->fingers - 1) * FINGER_SPACING / 2;
-    for (int i = 0; i < g->fingers; i++) {
-        frame->x[i] = left + i * FINGER_SPACING;
+    int32_t spacing = g->mode == VTP_MODE_ZOOM ? spread_length(g->spread) : FINGER_SPACING;
+    int32_t left = g->x - (frame->count - 1) * spacing / 2;
+    for (int i = 0; i < frame->count; i++) {
+        frame->x[i] = left + i * spacing;
         frame->y[i] = g->y;
     }
 }
@@ -74,7 +128,15 @@ static void touch_down(struct vtp_gesture *g, const struct vtp_gesture_config *c
 
     g->x = cfg->width / 2;
     g->y = cfg->height / 2;
-    if (abs(g->pending_y) >= abs(g->pending_x)) {
+    if (g->mode == VTP_MODE_ZOOM) {
+        int32_t max = max_spread(cfg);
+        if (g->pending_y < 0) {
+            g->spread = max - ZOOM_REVERSE_ROOM;
+        } else {
+            /* A small pad needs room to at least double the distance. */
+            g->spread = clamp(ZOOM_IN_START, 0, max - VTP_ZOOM_DOUBLE);
+        }
+    } else if (abs(g->pending_y) >= abs(g->pending_x)) {
         if (g->pending_y != 0) {
             g->y = g->pending_y > 0 ? top + REVERSE_ROOM : bottom - REVERSE_ROOM;
         }
@@ -207,6 +269,45 @@ static bool move(struct vtp_gesture *g, const struct vtp_gesture_config *cfg) {
     return true;
 }
 
+/* Returns false if the fingers cannot follow the ball any further. */
+static bool move_spread(struct vtp_gesture *g, const struct vtp_gesture_config *cfg) {
+    int32_t rest = g->pending_y;
+    int32_t wanted = g->spread + take_half(&rest);
+    int32_t spread = clamp(wanted, 0, max_spread(cfg));
+
+    /* What does not fit is left for the next touch. */
+    g->pending_y -= spread - g->spread;
+    g->travel += abs(spread_length(spread) - spread_length(g->spread)) / 2;
+    g->spread = spread;
+    return spread == wanted;
+}
+
+/*
+ * One frame of zooming with the contacts down. Unlike scrolling, it has no
+ * inertia: the contacts come to rest before every lift.
+ */
+static void step_zoom(struct vtp_gesture *g, const struct vtp_gesture_config *cfg, uint32_t now,
+                      bool same_key, struct vtp_frame *frame) {
+    int32_t before = g->spread;
+    bool tip = true;
+
+    if (!same_key) {
+        g->pending_y = 0;
+    }
+    if (same_key && move_spread(g, cfg)) {
+        g->state = VTP_TOUCHING;
+    } else if (g->state != VTP_RESTING || g->spread != before) {
+        g->state = VTP_RESTING;
+        g->rest_frames = g->spread == before;
+    } else if (g->rest_frames < ZOOM_REST_FRAMES) {
+        g->rest_frames++;
+    } else if (g->travel >= TAP_TRAVEL || now - g->touched_at >= cfg->min_contact_ms) {
+        tip = false;
+        g->state = same_key ? VTP_ARMED : VTP_IDLE;
+    }
+    make_frame(g, tip, frame);
+}
+
 void vtp_settle_press(struct vtp_settle *s) { memset(s, 0, sizeof(*s)); }
 
 void vtp_settle_release(struct vtp_settle *s, uint32_t now) {
@@ -230,17 +331,24 @@ bool vtp_settle_drop(struct vtp_settle *s, uint32_t now, uint32_t rest_ms, uint3
 void vtp_gesture_reset(struct vtp_gesture *g) { memset(g, 0, sizeof(*g)); }
 
 bool vtp_gesture_step(struct vtp_gesture *g, const struct vtp_gesture_config *cfg, uint32_t now,
-                      uint8_t fingers, int32_t dx, int32_t dy, struct vtp_frame *frame) {
-    bool same_key = fingers == g->fingers;
+                      enum vtp_mode mode, int32_t dx, int32_t dy, struct vtp_frame *frame) {
+    bool same_key = mode == g->mode;
 
-    measure(g, dx, dy);
+    if (mode == VTP_MODE_ZOOM) {
+        dx = 0;
+    }
+    if (mode == VTP_MODE_ZOOM || g->mode == VTP_MODE_ZOOM) {
+        measure(g, 0, 0); /* the speed is only used to scroll */
+    } else {
+        measure(g, dx, dy);
+    }
 
     switch (g->state) {
     case VTP_IDLE:
-        if (fingers == 0) {
+        if (mode == VTP_MODE_NONE) {
             return false;
         }
-        g->fingers = fingers;
+        g->mode = mode;
         g->pending_x = dx;
         g->pending_y = dy;
         g->state = VTP_ARMED;
@@ -264,6 +372,10 @@ bool vtp_gesture_step(struct vtp_gesture *g, const struct vtp_gesture_config *cf
     case VTP_TOUCHING:
         g->pending_x += dx;
         g->pending_y += dy;
+        if (g->mode == VTP_MODE_ZOOM) {
+            step_zoom(g, cfg, now, same_key, frame);
+            return true;
+        }
         if (!same_key) {
             if (g->travel < TAP_TRAVEL && now - g->touched_at < cfg->min_contact_ms) {
                 g->state = VTP_HOLDING;
@@ -320,22 +432,22 @@ bool vtp_gesture_step(struct vtp_gesture *g, const struct vtp_gesture_config *cf
         return true;
 
     case VTP_COASTING:
-        if (fingers != 0 && !same_key) {
+        if (mode != VTP_MODE_NONE && !same_key) {
             g->state = VTP_IDLE;
             return false;
         }
-        g->released |= fingers == 0;
+        g->released |= mode == VTP_MODE_NONE;
         if (cfg->coast_ms > 0 && g->may_coast && now - g->lifted_at >= cfg->coast_ms) {
             g->pending_x = g->pending_y = 0;
             touch_down(g, cfg, now);
-            if (fingers == 0) {
+            if (mode == VTP_MODE_NONE) {
                 g->state = VTP_HOLDING;
             }
             make_frame(g, true, frame);
             return true;
         }
         /* Pressing the key again stops the inertia, like moving the ball. */
-        if (fingers != 0 && (g->released || driven(g, cfg, now))) {
+        if (mode != VTP_MODE_NONE && (g->released || driven(g, cfg, now))) {
             g->pending_x = dx;
             g->pending_y = dy;
             touch_down(g, cfg, now);
@@ -345,7 +457,7 @@ bool vtp_gesture_step(struct vtp_gesture *g, const struct vtp_gesture_config *cf
         if (now - g->lifted_at >= cfg->inertia_ms) {
             g->pending_x = g->pending_y = 0;
             g->may_coast = false;
-            g->state = fingers != 0 ? VTP_ARMED : VTP_IDLE;
+            g->state = mode != VTP_MODE_NONE ? VTP_ARMED : VTP_IDLE;
         }
         return false;
 
@@ -363,10 +475,16 @@ bool vtp_gesture_step(struct vtp_gesture *g, const struct vtp_gesture_config *cf
         }
         make_frame(g, true, frame);
         return true;
+
+    case VTP_RESTING:
+        g->pending_y += dy;
+        step_zoom(g, cfg, now, same_key, frame);
+        return true;
     }
 
     /* Armed: touch down only once the ball moves. */
-    if (abs(g->pending_x) + abs(g->pending_y) < cfg->start_threshold) {
+    if (abs(g->pending_x) + abs(g->pending_y) <
+        (g->mode == VTP_MODE_ZOOM ? ZOOM_START : cfg->start_threshold)) {
         return false;
     }
     touch_down(g, cfg, now);

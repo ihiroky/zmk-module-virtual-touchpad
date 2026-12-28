@@ -8,6 +8,9 @@
 
 #include <stdint.h>
 
-/* Turn ball motion into this many virtual fingers until the release. */
-void virtual_touchpad_hold(uint8_t fingers);
-void virtual_touchpad_release(uint8_t fingers);
+/*
+ * Turn ball motion into a gesture until the release. mode is one of the values in
+ * dt-bindings/virtual_touchpad/virtual_touchpad.h; unsupported ones do nothing.
+ */
+void virtual_touchpad_hold(uint32_t mode);
+void virtual_touchpad_release(uint32_t mode);
