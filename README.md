@@ -1,10 +1,16 @@
 # zmk-module-virtual-touchpad
 
-A ZMK module that turns trackball motion into virtual fingers on a Windows
-Precision Touchpad. While a key is held, the ball scrolls smoothly and with
-inertia, zooms, or swipes with three or four fingers. The module only sends the
-finger motion; what a gesture does is up to the host. The cursor stays a normal
-mouse.
+A ZMK module that turns trackball motion into virtual fingers on a touchpad.
+While a key is held, the ball scrolls smoothly and with inertia, zooms, or swipes
+with three or four fingers. The module only sends the finger motion; what a
+gesture does is up to the host. The cursor stays a normal mouse.
+
+To the host, the keyboard also is a touchpad that follows the Windows Precision
+Touchpad specification, which Linux supports as well. So far it has only been
+used on Linux; Windows is untested.
+
+It works over USB only, not over Bluetooth. A wireless keyboard needs a USB
+dongle that runs the keymap, or a cable to its central.
 
 ## Status
 
@@ -290,7 +296,9 @@ These also decide when a swipe is completed with the key still held.
 | The cursor jumps after the release | Raise `settle-ms` |
 | Short touches right-click | Raise `min-contact-ms` |
 
-As an example, the trackball of the Rokibo uses `width = <20000>`,
+As an example, the trackball of the
+[Rokibo](https://github.com/ihiroky/zmk-config-rokibo_rev2), the split keyboard
+this module was developed on, uses `width = <20000>`,
 `height = <16000>`, `zoom-counts = <400>`, `swipe-scale-y-percent = <200>`,
 `invert-x` and `invert-y`.
 
