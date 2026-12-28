@@ -311,18 +311,3 @@ keyboard, and checks how the kernel and libinput read it. It covers neither the
 USB code of the firmware nor Windows' own behavior. With `--visible` the desktop
 sees the gestures as well. A text argument selects scenarios by name,
 for example `tests/emulate.py --visible zoom`.
-
-## Trial build for Rokibo
-
-Uses the workspace in `../zmk-config-rokibo_rev2/.zmk/dya-studio` and the
-configuration checked out in `../zmk-config-rokibo_rev2`, which has to be on
-`feat/virtual-touchpad`. Run it here; the UF2 files go to
-`build/rokibo/firmware/`.
-
-```sh
-P="$(dirname "$PWD")"
-docker run --rm --user "$(id -u):$(id -g)" \
-  -e XDG_CACHE_HOME=/tmp/zephyr-cache -v "$P:$P" \
-  zmkfirmware/zmk-build-arm:4.1@sha256:edb1c953438c6f720ddb79c3762f3972013b7fbbaf4fff3592fc869983e7afc5 \
-  python3 "$PWD/scripts/build-rokibo.py" rokibo_rev2-dongle rokibo_rev2-dongle-plus-ips
-```

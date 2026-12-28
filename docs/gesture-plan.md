@@ -150,7 +150,17 @@ libinputのイベントは800〜802がスワイプ、803〜805がピンチ、806
 
 ### ビルドと書き込み
 
-READMEの「Trial build for Rokibo」でビルドする。
+このリポジトリで次を実行する。`../zmk-config-rokibo_rev2`で`feat/virtual-touchpad`をチェックアウトし、
+その`.zmk/dya-studio`のワークスペースを使う。UF2は`build/rokibo/firmware/`に出る。
+
+```sh
+P="$(dirname "$PWD")"
+docker run --rm --user "$(id -u):$(id -g)" \
+  -e XDG_CACHE_HOME=/tmp/zephyr-cache -v "$P:$P" \
+  zmkfirmware/zmk-build-arm:4.1@sha256:edb1c953438c6f720ddb79c3762f3972013b7fbbaf4fff3592fc869983e7afc5 \
+  python3 "$PWD/scripts/build-rokibo.py" rokibo_rev2-dongle rokibo_rev2-dongle-plus-ips
+```
+
 使っているドングルはIPSありで、書き込むのは`build/rokibo/firmware/rokibo_rev2-dongle-plus-ips.uf2`。左右の書き換えは不要。
 
 ドングルをbootloaderにすると`XIAO-BOOT`としてマウントされるので、UF2をコピーする。

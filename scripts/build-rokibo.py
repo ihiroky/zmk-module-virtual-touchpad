@@ -1,4 +1,4 @@
-"""Build the Rokibo trial firmware from sibling checkouts (see README)."""
+"""Build the Rokibo trial firmware from sibling checkouts (see docs/gesture-plan.md)."""
 import os, shutil, subprocess, sys
 import yaml
 P = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
