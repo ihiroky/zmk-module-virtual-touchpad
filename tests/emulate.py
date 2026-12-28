@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 NAME = "Virtual Touchpad Emulator"
 WIDTH, HEIGHT, SCALE = 20000, 16000, 4  # as in gesture_test.c
 ZOOM_COUNTS, ZOOM_DOUBLE = 1200, 65536  # default of zoom-counts, VTP_ZOOM_DOUBLE
-NONE, SCROLL, ZOOM = 0, 1, 2  # enum vtp_mode
+NONE, SCROLL, ZOOM, SWIPE3, SWIPE4 = 0, 1, 2, 3, 4  # enum vtp_mode
 FRAME = 0.008
 WORKERS = 5  # devices that play scenarios at the same time
 GESTURE_SIZE = 1024  # more than struct vtp_gesture
@@ -38,9 +38,10 @@ UHID_EVENT_SIZE = 4380
 EVIOCGRAB = 0x40044590
 
 BUTTON, SCROLL_WHEEL, SCROLL_FINGER = 402, 404, 405
+SWIPE_BEGIN, SWIPE_UPDATE, SWIPE_END = 800, 801, 802
 PINCH_BEGIN, PINCH_UPDATE, PINCH_END = 803, 804, 805
 EVENT_NAMES = {400: "motion", BUTTON: "button", SCROLL_WHEEL: "wheel", SCROLL_FINGER: "scroll",
-               800: "swipe begin", 801: "swipe", 802: "swipe end",
+               SWIPE_BEGIN: "swipe begin", SWIPE_UPDATE: "swipe", SWIPE_END: "swipe end",
                PINCH_BEGIN: "pinch begin", PINCH_UPDATE: "pinch", PINCH_END: "pinch end",
                806: "hold begin", 807: "hold end"}
 
@@ -76,6 +77,7 @@ class Touchpad:
         self.config = Config(WIDTH, HEIGHT, 8, 350, 3000, 900, 70, 80, 100, 100)
         self.gesture = C.create_string_buffer(GESTURE_SIZE)
         self.touching = False
+        self.contacts = []  # (fingers, seconds) of every contact
         self.zoom_rest = 0
         self.features = {2: b"\x02\x05", 3: b"\x03" + bytes(256), 4: b"\x04\x00", 5: b"\x05\x03"}
         self.fd = os.open("/dev/uhid", os.O_RDWR)
@@ -130,6 +132,10 @@ class Touchpad:
                 report += bytes(5)
         report += struct.pack("<HBB", int(now * 10000) & 0xFFFF, frame.count, 0)
         self.write(UHID_INPUT2, struct.pack("<H", len(report)) + report)
+        if frame.tip and not self.touching:
+            self.touched_at = now
+        elif self.touching and not frame.tip:
+            self.contacts.append((frame.count, now - self.touched_at))
         self.touching = bool(frame.tip)
         return self.touching
 
@@ -161,6 +167,8 @@ class Libinput:
             getattr(lib, "libinput_" + name).restype = C.c_void_p
         lib.libinput_event_pointer_get_scroll_value.restype = C.c_double
         lib.libinput_event_gesture_get_scale.restype = C.c_double
+        lib.libinput_event_gesture_get_dx.restype = C.c_double
+        lib.libinput_event_gesture_get_dy.restype = C.c_double
 
         def open_node(path, flags, _):
             fd = os.open(path, flags)
@@ -185,7 +193,8 @@ class Libinput:
     def read(self):
         """Returns (type, horizontal, vertical) for the events since the last call.
 
-        For a pinch, horizontal is the scale since its begin.
+        For a pinch, horizontal is the scale since its begin. For the begin of a swipe,
+        it is the number of fingers.
         """
         lib, events = self.lib, []
         if select.select([self.fd], [], [], 0)[0]:
@@ -204,6 +213,13 @@ class Libinput:
             elif kind in (PINCH_BEGIN, PINCH_UPDATE, PINCH_END):
                 gesture = C.c_void_p(lib.libinput_event_get_gesture_event(event))
                 x = lib.libinput_event_gesture_get_scale(gesture)
+            elif kind in (SWIPE_BEGIN, SWIPE_UPDATE):
+                gesture = C.c_void_p(lib.libinput_event_get_gesture_event(event))
+                if kind == SWIPE_BEGIN:
+                    x = lib.libinput_event_gesture_get_finger_count(gesture)
+                else:
+                    x = lib.libinput_event_gesture_get_dx(gesture)
+                    y = lib.libinput_event_gesture_get_dy(gesture)
             events.append((kind, x, y))
             lib.libinput_event_destroy(event)
         return events
@@ -212,7 +228,8 @@ class Libinput:
 def play(pad, libinput, moves):
     """Runs (frames, held, dx, dy) steps in real time and sums up libinput's view."""
     result = {"events": {}, "x": 0.0, "y": 0.0, "stops": 0, "lifts": 0, "gap": 0.0,
-              "zoom": 1.0, "slack": None}
+              "zoom": 1.0, "slack": None, "swipes": [], "contacts": pad.contacts}
+    pad.contacts.clear()
     counts = 0
     last_scroll = None
     due = time.monotonic()
@@ -228,6 +245,11 @@ def play(pad, libinput, moves):
                 result["events"][name] = result["events"].get(name, 0) + 1
                 if kind == PINCH_BEGIN and result["slack"] is None:
                     result["slack"] = counts
+                if kind == SWIPE_BEGIN:
+                    result["swipes"].append([x, 0.0, 0.0])
+                if kind == SWIPE_UPDATE:
+                    result["swipes"][-1][1] += x
+                    result["swipes"][-1][2] += y
                 if kind == PINCH_END:
                     result["zoom"] *= x
                 if kind == SCROLL_FINGER:
@@ -247,6 +269,26 @@ REST = (60, NONE, 0, 0)
 # As recorded: the ball stops about 0.2 s after its top speed.
 FLICK = [(1, SCROLL, 0, n) for n in (4, 15, 30, 45, 50, 50, 50, 50, 45, 40, 35, 30, 25, 20, 15,
                                    12, 9, 6, 4, 2, 1)]
+
+
+def flick(mode, sign_x, sign_y):
+    return [(1, mode, n * sign_x, n * sign_y) for _, _, _, n in FLICK]
+
+
+def swiped(result, *expected):
+    """expected: (fingers, x, y) for each swipe, with the signs of the finger motion."""
+    def matches(swipe, fingers, x, y):
+        along, across = (swipe[1] * x, swipe[2]) if x else (swipe[2] * y, swipe[1])
+        return swipe[0] == fingers and along > 100 and abs(across) < along / 10
+    return (len(result["swipes"]) == len(expected) == result["lifts"] and
+            all(matches(s, *e) for s, e in zip(result["swipes"], expected)))
+
+
+def tapped(result, fingers):
+    return ([n for n, _ in result["contacts"]] == [fingers] and
+            0.045 < result["contacts"][0][1] < 0.075 and not result["swipes"])
+
+
 # name, moves, check
 SCENARIOS = [
     ("key without motion", [(60, SCROLL, 0, 0)], lambda r: not r["events"]),
@@ -277,6 +319,22 @@ SCENARIOS = [
     ("scroll, then zoom", FLICK + [(3, NONE, 0, 0), (60, ZOOM, 0, -20)],
      lambda r: r["stops"] == 1 and r["zoom"] > 1.3),
 ]
+for n, mode in ((3, SWIPE3), (4, SWIPE4)):
+    SCENARIOS += [
+        # The fingers move against the ball, as for scrolling.
+        (f"{n} fingers, ball down", flick(mode, 0, 1), lambda r, n=n: swiped(r, (n, 0, -1))),
+        (f"{n} fingers, ball up", flick(mode, 0, -1), lambda r, n=n: swiped(r, (n, 0, 1))),
+        (f"{n} fingers, ball right", flick(mode, 1, 0), lambda r, n=n: swiped(r, (n, -1, 0))),
+        (f"{n} fingers, ball left", flick(mode, -1, 0), lambda r, n=n: swiped(r, (n, 1, 0))),
+        (f"{n} fingers, slowly", [(120, mode, 4, 0)], lambda r, n=n: swiped(r, (n, -1, 0))),
+        (f"{n} fingers, two pushes with the key held",
+         flick(mode, 1, 0) + [(60, mode, 0, 0)] + flick(mode, -1, 0) + [(60, mode, 0, 0)],
+         lambda r, n=n: swiped(r, (n, -1, 0), (n, 1, 0))),
+        (f"{n} fingers, tap", [(10, mode, 0, 0)], lambda r, n=n: tapped(r, n)),
+        (f"{n} fingers, tap after a scroll", FLICK + [(3, NONE, 0, 0), (10, mode, 0, 0)],
+         lambda r, n=n: [c for c, _ in r["contacts"]] == [2, n] and r["contacts"][1][1] < 0.075),
+        (f"{n} fingers, key without motion", [(60, mode, 0, 0)], lambda r: not r["events"]),
+    ]
 
 
 def build():
@@ -311,13 +369,18 @@ def run_scenarios(index, scenarios, descriptor, lib, visible=False):
             zooming = any(held == ZOOM for _, held, _, _ in moves)
             scrolling = any(held == SCROLL for _, held, _, _ in moves)
             r = play(pad, libinput, moves + [REST])
-            unwanted = {"button", "wheel", "motion"}
+            swiping = any(held in (SWIPE3, SWIPE4) for _, held, _, _ in moves)
+            unwanted = {"wheel", "motion"}
+            # libinput turns a three-finger tap into a middle click.
+            unwanted |= set() if "tap" in name else {"button"}
+            unwanted |= set() if swiping else {"swipe begin"}
             unwanted |= set() if scrolling else {"scroll"}
             unwanted |= set() if zooming else {"pinch begin"}
             ok = check(r) and not unwanted & r["events"].keys()
             failed |= not ok
             print(f"{'ok  ' if ok else 'FAIL'} {name}: scroll=({r['x']:.0f}, {r['y']:.0f}) "
                   f"zoom={r['zoom']:.3f} after {r['slack']} counts "
+                  f"swipes={[[round(v) for v in s] for s in r['swipes']]} "
                   f"lifts={r['lifts']} longest gap={r['gap'] * 1000:.0f} ms events={r['events']}",
                   flush=True)
     finally:

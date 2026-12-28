@@ -24,6 +24,12 @@ properties:
     type: int
     default: 400
     description: Finger travel per sensor count, in percent of 0.01 mm
+  swipe-scale-y-percent:
+    type: int
+    default: 100
+    description: |
+      Additional scale for vertical three- and four-finger swipes, in percent of
+      scale-percent
   invert-x:
     type: boolean
     description: Move the fingers left when the ball rolls right
@@ -42,7 +48,9 @@ properties:
   start-threshold:
     type: int
     default: 8
-    description: Finger travel in 0.01 mm needed before the fingers touch down to scroll
+    description: |
+      Finger travel in 0.01 mm needed before the fingers touch down to scroll.
+      Swipes always need at least 100, so that a wobble does not prevent a tap.
   min-contact-ms:
     type: int
     default: 350

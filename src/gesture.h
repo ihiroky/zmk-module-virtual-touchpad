@@ -36,6 +36,8 @@ enum vtp_mode {
     VTP_MODE_NONE, /* no key held */
     VTP_MODE_SCROLL,
     VTP_MODE_ZOOM,
+    VTP_MODE_3F, /* three-finger swipe or tap */
+    VTP_MODE_4F, /* four-finger swipe or tap */
 };
 
 enum vtp_gesture_state {
@@ -47,6 +49,7 @@ enum vtp_gesture_state {
     VTP_COASTING, /* contacts up while the host scrolls by inertia */
     VTP_HOLDING,  /* key released, contacts kept down to avoid a tap */
     VTP_RESTING,  /* contacts at rest before the lift, so that a zoom ends without a fling */
+    VTP_TAPPING,  /* key released early without motion, contacts down for a tap */
 };
 
 struct vtp_gesture {
@@ -56,6 +59,8 @@ struct vtp_gesture {
     int32_t spread;           /* zoom: distance of the contacts, see spread_length() */
     int32_t pending_x, pending_y;
     int32_t travel;
+    uint32_t armed_at;
+    bool may_tap;             /* no contact since the key was pressed */
     uint32_t touched_at;
     uint32_t lifted_at;
 
@@ -106,8 +111,8 @@ void vtp_gesture_reset(struct vtp_gesture *g);
  * Advance by one frame. mode is the one of the held key.
  * Returns true if *frame must be reported.
  *
- * To scroll, dx and dy are the finger travel in 0.01 mm. To zoom, dx is ignored
- * and dy is in units of VTP_ZOOM_DOUBLE; positive values move the fingers apart.
+ * To scroll or swipe, dx and dy are the finger travel in 0.01 mm. To zoom, dx is
+ * ignored and dy is in units of VTP_ZOOM_DOUBLE; positive values move the fingers apart.
  */
 bool vtp_gesture_step(struct vtp_gesture *g, const struct vtp_gesture_config *cfg, uint32_t now,
                       enum vtp_mode mode, int32_t dx, int32_t dy, struct vtp_frame *frame);

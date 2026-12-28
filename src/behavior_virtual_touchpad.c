@@ -26,6 +26,16 @@ static const struct behavior_parameter_value_metadata modes[] = {
         .type = BEHAVIOR_PARAMETER_VALUE_TYPE_VALUE,
         .value = VTP_ZOOM,
     },
+    {
+        .display_name = "3-Finger Swipe/Tap",
+        .type = BEHAVIOR_PARAMETER_VALUE_TYPE_VALUE,
+        .value = VTP_3F,
+    },
+    {
+        .display_name = "4-Finger Swipe/Tap",
+        .type = BEHAVIOR_PARAMETER_VALUE_TYPE_VALUE,
+        .value = VTP_4F,
+    },
 };
 
 static const struct behavior_parameter_metadata_set mode_set = {

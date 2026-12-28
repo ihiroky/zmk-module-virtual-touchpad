@@ -18,6 +18,8 @@
 #define NONE VTP_MODE_NONE
 #define SCROLL VTP_MODE_SCROLL
 #define ZOOM VTP_MODE_ZOOM
+#define SWIPE3 VTP_MODE_3F
+#define SWIPE4 VTP_MODE_4F
 
 static struct vtp_gesture_config cfg = {
     .width = 20000, .height = 16000, .start_threshold = 8, .min_contact_ms = 350, .inertia_ms = 3000,
@@ -59,9 +61,11 @@ static bool step(enum vtp_mode mode, int dx, int dy) {
         CHECK(!touching); /* contacts are reported in every frame while down */
         return false;
     }
-    CHECK(f.count == 2);
+    CHECK(f.count == (g.mode == SWIPE4 ? 4 : g.mode == SWIPE3 ? 3 : 2));
+    CHECK(!touching || f.count == before.count);
     for (int i = 0; i < f.count; i++) {
         CHECK(f.x[i] <= cfg.width && f.y[i] <= cfg.height);
+        CHECK(i == 0 || f.x[i] > f.x[i - 1]);
     }
     if (f.tip && !touching) {
         touches++;
@@ -160,17 +164,17 @@ static void test_press_again_while_holding(void) {
 }
 
 /* A push as recorded from a Rokibo: the ball stops about 0.2 s after its top speed. */
-static void push(int top) {
+static void push(enum vtp_mode mode, int top) {
     static const int percent[] = {10, 35, 60, 80, 90, 100, 100, 100, 100, 95, 85, 80, 75,
                                   70, 62, 55, 48, 42, 36, 30, 25, 20, 16, 12, 9,  6,  3};
     for (unsigned i = 0; i < sizeof(percent) / sizeof(percent[0]); i++) {
-        step(SCROLL, 0, top * percent[i] / 100);
+        step(mode, 0, top * percent[i] / 100);
     }
 }
 
 static void test_coast_after_push(void) {
     begin();
-    push(200);
+    push(SCROLL, 200);
     run(20, SCROLL, 0, 0);
     CHECK(touches == 1 && lifts == 1 && g.state == VTP_COASTING);
     /* A resting ball wobbles by a count or two, which must not stop the inertia. */
@@ -201,7 +205,7 @@ static void test_speed_at_lift(void) {
 
 static void test_coasting_ends(void) {
     begin();
-    push(200);
+    push(SCROLL, 200);
     while (touching) {
         step(SCROLL, 0, 0);
     }
@@ -220,7 +224,7 @@ static void test_coasting_without_limit(void) {
     cfg.coast_ms = 0;
     for (int held = 0; held <= 1; held++) {
         begin();
-        push(200);
+        push(SCROLL, 200);
         run(700, held ? SCROLL : NONE, 0, 0);
         CHECK(touches == 1 && lifts == 1 && g.state == (held ? VTP_ARMED : VTP_IDLE));
     }
@@ -229,10 +233,10 @@ static void test_coasting_without_limit(void) {
 
 static void test_push_again_while_coasting(void) {
     begin();
-    push(200);
+    push(SCROLL, 200);
     run(5, SCROLL, 0, 0); /* still carrying when the ball stops */
     CHECK(!touching);
-    push(-200);
+    push(SCROLL, -200);
     CHECK(touches == 2);
     run(20, SCROLL, 0, 0);
     CHECK(lifts == 2);
@@ -421,14 +425,132 @@ static void test_zoom_on_a_small_pad(void) {
     cfg = saved;
 }
 
+static void test_swipe(enum vtp_mode mode) {
+    /* A push is one swipe, completed without releasing the key. */
+    for (int dy = -200; dy <= 200; dy += 400) {
+        begin();
+        push(mode, dy);
+        run(400, mode, 0, 0);
+        CHECK(touches == 1 && lifts == 1 && (dy > 0 ? moved_y > 3000 : moved_y < -3000));
+        /* So is the next one. */
+        push(mode, -dy);
+        run(20, mode, 0, 0);
+        CHECK(touches == 2 && lifts == 2);
+        run(10, NONE, 0, 0);
+        CHECK(touches == 2 && g.state == VTP_IDLE);
+    }
+    /* Even if it reaches the edge. */
+    for (int top = 300; top <= 900; top += 50) {
+        begin();
+        push(mode, top);
+        run(400, mode, 0, 0);
+        CHECK(touches == 1 && lifts == 1);
+    }
+    /* A slow swipe ends with the key. */
+    begin();
+    run(50, mode, 50, 0);
+    CHECK(touches == 1 && lifts == 0);
+    step(NONE, 0, 0);
+    CHECK(lifts == 1);
+    /* At the edge the fingers return, like for scrolling. */
+    begin();
+    run(1000, mode, 0, 100);
+    CHECK(touches > 3 && lifts == touches - 1);
+}
+
+static void check_tap(enum vtp_mode mode) {
+    int before = touches;
+    run(10, mode, 0, 0);
+    run(20, NONE, 0, 0);
+    CHECK(touches == before + 1 && lifts == touches && g.state == VTP_IDLE);
+    CHECK(contact_ms >= 50 && contact_ms < 60 && still_frames >= 5);
+}
+
+static void test_tap(enum vtp_mode mode) {
+    begin();
+    check_tap(mode);
+    check_tap(mode);
+    /* The shortest press is seen for one frame. */
+    step(mode, 0, 0);
+    run(20, NONE, 0, 0);
+    CHECK(touches == 3 && lifts == 3 && contact_ms < 60);
+    /* A wobble does not prevent it. */
+    begin();
+    for (int i = 0; i < 20; i++) {
+        step(mode, 0, i % 6 == 0 ? 8 : i % 6 == 3 ? -8 : 0);
+    }
+    run(20, NONE, 0, 0);
+    CHECK(touches == 1 && lifts == 1 && contact_ms < 60);
+    /* Holding the key for longer does nothing. */
+    begin();
+    run(30, mode, 0, 0);
+    run(100, NONE, 0, 0);
+    CHECK(touches == 0);
+    /* Neither does changing to another key. */
+    run(5, mode, 0, 0);
+    run(5, SCROLL, 0, 0);
+    run(20, NONE, 0, 0);
+    CHECK(touches == 0);
+    /* A short swipe is no tap. */
+    begin();
+    step(mode, 0, 200);
+    run(100, NONE, 0, 0);
+    CHECK(touches == 1 && lifts == 1 && contact_ms >= 350);
+}
+
+static void test_tap_after_motion(enum vtp_mode mode) {
+    /* Right after a scroll or a swipe, the key does not touch down by itself. */
+    const enum vtp_mode earlier[] = {SCROLL, mode};
+    for (int i = 0; i < 2; i++) {
+        begin();
+        run(20, earlier[i], 0, 100);
+        step(NONE, 0, 0);
+        CHECK(lifts == 1);
+        run(3, NONE, 0, 0);
+        check_tap(mode);
+    }
+    /* A swipe leaves no inertia for the scroll key to stop. */
+    begin();
+    push(mode, 200);
+    run(20, mode, 0, 0);
+    CHECK(lifts == 1 && g.state == VTP_COASTING);
+    run(20, SCROLL, 0, 0);
+    CHECK(touches == 1);
+    /* Even when pressed in the very next frame. */
+    begin();
+    run(20, mode, 0, 100);
+    step(NONE, 0, 0);
+    run(100, mode, 0, 0);
+    CHECK(touches == 1);
+}
+
+static void test_swipe_on_a_small_pad(void) {
+    struct vtp_gesture_config saved = cfg;
+    cfg.width = 6400;
+    cfg.height = 3200;
+    for (enum vtp_mode mode = SWIPE3; mode <= SWIPE4; mode++) {
+        for (int dx = -50; dx <= 50; dx += 100) {
+            begin();
+            run(20, mode, dx, 0);
+            CHECK(touches == 1 && g.travel >= 900);
+            run(1000, mode, dx, dx);
+        }
+        test_tap(mode);
+    }
+    cfg = saved;
+}
+
 static void test_random(void) {
     begin();
     srand(1);
     for (int i = 0; i < 1000000; i++) {
-        static const enum vtp_mode modes[] = {NONE, SCROLL, SCROLL, ZOOM, NONE, ZOOM, SCROLL};
-        enum vtp_mode mode = modes[(i / 50 + rand() % 2) % 7];
+        static const enum vtp_mode modes[] = {NONE,   SCROLL, SCROLL, ZOOM,   NONE, ZOOM,
+                                              SCROLL, SWIPE3, NONE,   SWIPE4, ZOOM, SWIPE3,
+                                              SWIPE4, SCROLL, SWIPE4};
+        enum vtp_mode mode = modes[(i / 50 + rand() % 2) % 15];
         int range = mode == ZOOM ? 100000 : 10000;
-        step(mode, rand() % 4001 - 2000, rand() % (2 * range + 1) - range);
+        bool rest = i / 400 % 2;
+        step(mode, rest ? 0 : rand() % 4001 - 2000, rest ? 0 : rand() % (2 * range + 1) - range);
     }
     run(200, NONE, 0, 0);
     CHECK(!touching && touches == lifts && g.state == VTP_IDLE);
@@ -472,6 +594,12 @@ int main(int argc, char **argv) {
     test_zoom_reverses_at_the_edge();
     test_switch_between_modes();
     test_zoom_on_a_small_pad();
+    for (enum vtp_mode mode = SWIPE3; mode <= SWIPE4; mode++) {
+        test_swipe(mode);
+        test_tap(mode);
+        test_tap_after_motion(mode);
+    }
+    test_swipe_on_a_small_pad();
     test_random();
     printf("ok\n");
     return 0;

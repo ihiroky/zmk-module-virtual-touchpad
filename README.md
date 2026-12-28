@@ -1,8 +1,9 @@
 # zmk-module-virtual-touchpad
 
 Prototype. Turns trackball motion into virtual fingers on a Windows Precision
-Touchpad, so that Windows does the scrolling, smooth and with inertia, and the zooming. The cursor
-stays a normal mouse. USB only.
+Touchpad, so that Windows does the scrolling, smooth and with inertia, the
+zooming and the three- and four-finger gestures. The cursor stays a normal
+mouse. USB only.
 
 While `&vtp VTP_SCROLL` is held, two fingers follow the ball. They touch down
 when the ball starts to move and are lifted when the key is released. At the
@@ -20,13 +21,18 @@ equal factors; `zoom-counts` sets how much motion doubles the distance, and
 `invert-zoom` swaps the directions. There is no inertia. When the fingers cannot
 move any further, they rest, are lifted and put back.
 
+While `&vtp VTP_3F` or `&vtp VTP_4F` is held, three or four fingers swipe. They
+move like two scrolling fingers, including `invert-x` and `invert-y`: when a fast
+ball slows down, or at the edge of the pad, they are lifted, which completes the
+swipe. The next push is another swipe, with the key still held.
+`swipe-scale-y-percent` makes vertical swipes more or less sensitive. Pressing the key
+for up to 200 ms without moving the ball taps with three or four fingers.
+
 After the release, motion is dropped until the ball comes to rest, so that the
 cursor does not interrupt inertial scrolling.
 
 If the host has not enabled touchpad reporting, or USB is not the selected
 output, motion passes through to the next input processor.
-
-`VTP_3F` and `VTP_4F` are reserved and do nothing yet.
 
 ## Usage
 
@@ -70,7 +76,7 @@ certification status.
 `tests/emulate.py` creates the touchpad on Linux through `/dev/uhid`, without a
 keyboard, and checks how the kernel and libinput read it. It covers neither the
 USB code of the firmware nor Windows' own behavior. With `--visible` the desktop
-sees the scrolling and zooming as well. A text argument selects scenarios by name,
+sees the gestures as well. A text argument selects scenarios by name,
 for example `tests/emulate.py --visible zoom`.
 
 ## Trial build for Rokibo

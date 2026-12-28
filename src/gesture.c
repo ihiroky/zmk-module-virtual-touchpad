@@ -16,6 +16,12 @@
 #define REVERSE_ROOM 800
 /* A touch that moved this far cannot be taken for a tap. */
 #define TAP_TRAVEL 500
+/* Motion needed before a swipe touches down: more than a wobble, which must not prevent a tap. */
+#define SWIPE_START 100
+/* Releasing the key within this time without motion taps. */
+#define TAP_PRESS_MS 200
+/* Contact time of a tap. */
+#define TAP_CONTACT_MS 50
 
 /*
  * The ball of a small trackball stops soon after the push. Moving on at the top
@@ -48,17 +54,30 @@ static int32_t clamp(int32_t value, int32_t min, int32_t max) {
 
 static const struct {
     uint8_t fingers;
+    /*
+     * A swipe moves like a scroll, but the host does not continue it by inertia.
+     * The fingers only touch down when the ball moves, or to tap.
+     */
+    bool swipe;
 } modes[] = {
     [VTP_MODE_SCROLL] = {.fingers = 2},
     [VTP_MODE_ZOOM] = {.fingers = 2},
+    [VTP_MODE_3F] = {.fingers = 3, .swipe = true},
+    [VTP_MODE_4F] = {.fingers = 4, .swipe = true},
 };
 
-static int32_t min_x(const struct vtp_gesture *g) {
-    return EDGE_MARGIN + (modes[g->mode].fingers - 1) * FINGER_SPACING / 2;
+/* On a small pad the fingers move together, to keep half of the width to move in. */
+static int32_t finger_spacing(const struct vtp_gesture *g, const struct vtp_gesture_config *cfg) {
+    int32_t spacing = (cfg->width - 2 * EDGE_MARGIN) / 2 / (modes[g->mode].fingers - 1);
+    return spacing < FINGER_SPACING ? spacing : FINGER_SPACING;
+}
+
+static int32_t min_x(const struct vtp_gesture *g, const struct vtp_gesture_config *cfg) {
+    return EDGE_MARGIN + (modes[g->mode].fingers - 1) * finger_spacing(g, cfg) / 2;
 }
 
 static int32_t max_x(const struct vtp_gesture *g, const struct vtp_gesture_config *cfg) {
-    return cfg->width - min_x(g);
+    return cfg->width - min_x(g, cfg);
 }
 
 static int32_t max_y(const struct vtp_gesture_config *cfg) { return cfg->height - EDGE_MARGIN; }
@@ -94,11 +113,13 @@ static int32_t max_spread(const struct vtp_gesture_config *cfg) {
     return low;
 }
 
-static void make_frame(const struct vtp_gesture *g, bool tip, struct vtp_frame *frame) {
+static void make_frame(const struct vtp_gesture *g, const struct vtp_gesture_config *cfg, bool tip,
+                       struct vtp_frame *frame) {
     memset(frame, 0, sizeof(*frame));
     frame->count = modes[g->mode].fingers;
     frame->tip = tip;
-    int32_t spacing = g->mode == VTP_MODE_ZOOM ? spread_length(g->spread) : FINGER_SPACING;
+    int32_t spacing =
+        g->mode == VTP_MODE_ZOOM ? spread_length(g->spread) : finger_spacing(g, cfg);
     int32_t left = g->x - (frame->count - 1) * spacing / 2;
     for (int i = 0; i < frame->count; i++) {
         frame->x[i] = left + i * spacing;
@@ -123,7 +144,7 @@ static int32_t lasting_speed(const struct vtp_gesture *g, bool highest) {
 
 /* Start on the side opposite to the motion, to have the longest way to go. */
 static void touch_down(struct vtp_gesture *g, const struct vtp_gesture_config *cfg, uint32_t now) {
-    int32_t left = min_x(g), right = max_x(g, cfg);
+    int32_t left = min_x(g, cfg), right = max_x(g, cfg);
     int32_t top = EDGE_MARGIN, bottom = max_y(cfg);
 
     g->x = cfg->width / 2;
@@ -145,14 +166,24 @@ static void touch_down(struct vtp_gesture *g, const struct vtp_gesture_config *c
     }
     g->travel = 0;
     g->touched_at = now;
+    g->may_tap = false;
     g->may_coast = false;
     g->top_speed = lasting_speed(g, false);
     g->state = VTP_TOUCHING;
 }
 
+/* The least motion that makes the fingers touch down. */
+static int32_t start_threshold(const struct vtp_gesture *g, const struct vtp_gesture_config *cfg) {
+    if (g->mode == VTP_MODE_ZOOM) {
+        return ZOOM_START;
+    }
+    return modes[g->mode].swipe && cfg->start_threshold < SWIPE_START ? SWIPE_START
+                                                                      : cfg->start_threshold;
+}
+
 static void lift(struct vtp_gesture *g, uint32_t now, enum vtp_gesture_state next) {
     g->lifted_at = now;
-    g->may_coast = g->travel > 0;
+    g->may_coast = g->travel > 0 && !modes[g->mode].swipe;
     g->state = next;
 }
 
@@ -215,8 +246,8 @@ static bool driven(struct vtp_gesture *g, const struct vtp_gesture_config *cfg, 
 /* Continue in the direction of the ball at its top speed. */
 static bool carry(struct vtp_gesture *g, const struct vtp_gesture_config *cfg) {
     int32_t x = g->x + g->carry_x, y = g->y + g->carry_y;
-    if (g->carry_frames == 0 || x < min_x(g) || x > max_x(g, cfg) || y < EDGE_MARGIN ||
-        y > max_y(cfg)) {
+    if (g->carry_frames == 0 || x < min_x(g, cfg) || x > max_x(g, cfg) ||
+        y < EDGE_MARGIN || y > max_y(cfg)) {
         return false;
     }
     g->carry_frames--;
@@ -254,7 +285,7 @@ static int32_t take_half(int32_t *pending) {
 static bool move(struct vtp_gesture *g, const struct vtp_gesture_config *cfg) {
     int32_t rest_x = g->pending_x, rest_y = g->pending_y;
     int32_t dx = take_half(&rest_x), dy = take_half(&rest_y);
-    int32_t x = clamp(g->x + dx, min_x(g), max_x(g, cfg));
+    int32_t x = clamp(g->x + dx, min_x(g, cfg), max_x(g, cfg));
     int32_t y = clamp(g->y + dy, EDGE_MARGIN, max_y(cfg));
 
     /* A single step longer than the whole pad is cut at the edge. */
@@ -305,7 +336,7 @@ static void step_zoom(struct vtp_gesture *g, const struct vtp_gesture_config *cf
         tip = false;
         g->state = same_key ? VTP_ARMED : VTP_IDLE;
     }
-    make_frame(g, tip, frame);
+    make_frame(g, cfg, tip, frame);
 }
 
 void vtp_settle_press(struct vtp_settle *s) { memset(s, 0, sizeof(*s)); }
@@ -352,9 +383,11 @@ bool vtp_gesture_step(struct vtp_gesture *g, const struct vtp_gesture_config *cf
         g->pending_x = dx;
         g->pending_y = dy;
         g->state = VTP_ARMED;
-        if (g->may_coast && now - g->lifted_at < cfg->inertia_ms) {
+        g->armed_at = now;
+        g->may_tap = modes[mode].swipe;
+        if (!modes[mode].swipe && g->may_coast && now - g->lifted_at < cfg->inertia_ms) {
             touch_down(g, cfg, now);
-            make_frame(g, true, frame);
+            make_frame(g, cfg, true, frame);
             return true;
         }
         g->may_coast = false;
@@ -362,6 +395,13 @@ bool vtp_gesture_step(struct vtp_gesture *g, const struct vtp_gesture_config *cf
 
     case VTP_ARMED:
         if (!same_key) {
+            if (mode == VTP_MODE_NONE && g->may_tap && now - g->armed_at <= TAP_PRESS_MS) {
+                g->pending_x = g->pending_y = 0;
+                touch_down(g, cfg, now);
+                g->state = VTP_TAPPING;
+                make_frame(g, cfg, true, frame);
+                return true;
+            }
             g->state = VTP_IDLE;
             return false;
         }
@@ -379,10 +419,10 @@ bool vtp_gesture_step(struct vtp_gesture *g, const struct vtp_gesture_config *cf
         if (!same_key) {
             if (g->travel < TAP_TRAVEL && now - g->touched_at < cfg->min_contact_ms) {
                 g->state = VTP_HOLDING;
-                make_frame(g, true, frame);
+                make_frame(g, cfg, true, frame);
                 return true;
             }
-            make_frame(g, false, frame);
+            make_frame(g, cfg, false, frame);
             if (g->travel > 0 && g->speed > 0) {
                 coast(g, now, true);
             } else {
@@ -395,20 +435,24 @@ bool vtp_gesture_step(struct vtp_gesture *g, const struct vtp_gesture_config *cf
         if (slowing_down(g, cfg)) {
             start_carry(g, cfg);
             carry(g, cfg);
-            make_frame(g, true, frame);
+            make_frame(g, cfg, true, frame);
             return true;
         }
         if (!move(g, cfg)) {
-            make_frame(g, false, frame);
-            /* Do not come back from the edge just to coast a moment later. */
-            if (g->travel >= TAP_TRAVEL && below_top_speed(g, cfg, 90)) {
+            make_frame(g, cfg, false, frame);
+            /*
+             * Do not come back from the edge just to coast a moment later. One push
+             * is one swipe, so there only motion that goes on starts another.
+             */
+            if (modes[g->mode].swipe ||
+                (g->travel >= TAP_TRAVEL && below_top_speed(g, cfg, 90))) {
                 coast(g, now, false);
             } else {
                 lift(g, now, VTP_LIFTED);
             }
             return true;
         }
-        make_frame(g, true, frame);
+        make_frame(g, cfg, true, frame);
         return true;
 
     case VTP_LIFTED:
@@ -419,15 +463,15 @@ bool vtp_gesture_step(struct vtp_gesture *g, const struct vtp_gesture_config *cf
         g->pending_x += dx;
         g->pending_y += dy;
         touch_down(g, cfg, now);
-        make_frame(g, true, frame);
+        make_frame(g, cfg, true, frame);
         return true;
 
     case VTP_CARRYING:
         if (same_key && carry(g, cfg)) {
-            make_frame(g, true, frame);
+            make_frame(g, cfg, true, frame);
             return true;
         }
-        make_frame(g, false, frame);
+        make_frame(g, cfg, false, frame);
         coast(g, now, !same_key);
         return true;
 
@@ -436,14 +480,21 @@ bool vtp_gesture_step(struct vtp_gesture *g, const struct vtp_gesture_config *cf
             g->state = VTP_IDLE;
             return false;
         }
+        if (modes[g->mode].swipe && (mode == VTP_MODE_NONE || g->released)) {
+            /* The next press starts afresh, as there is no inertia to stop. */
+            g->may_coast = false;
+            g->state = VTP_IDLE;
+            return false;
+        }
         g->released |= mode == VTP_MODE_NONE;
-        if (cfg->coast_ms > 0 && g->may_coast && now - g->lifted_at >= cfg->coast_ms) {
+        if (!modes[g->mode].swipe && cfg->coast_ms > 0 && g->may_coast &&
+            now - g->lifted_at >= cfg->coast_ms) {
             g->pending_x = g->pending_y = 0;
             touch_down(g, cfg, now);
             if (mode == VTP_MODE_NONE) {
                 g->state = VTP_HOLDING;
             }
-            make_frame(g, true, frame);
+            make_frame(g, cfg, true, frame);
             return true;
         }
         /* Pressing the key again stops the inertia, like moving the ball. */
@@ -451,7 +502,7 @@ bool vtp_gesture_step(struct vtp_gesture *g, const struct vtp_gesture_config *cf
             g->pending_x = dx;
             g->pending_y = dy;
             touch_down(g, cfg, now);
-            make_frame(g, true, frame);
+            make_frame(g, cfg, true, frame);
             return true;
         }
         if (now - g->lifted_at >= cfg->inertia_ms) {
@@ -467,27 +518,35 @@ bool vtp_gesture_step(struct vtp_gesture *g, const struct vtp_gesture_config *cf
             g->pending_y = dy;
             g->state = VTP_TOUCHING;
         } else if (now - g->touched_at >= cfg->min_contact_ms) {
-            make_frame(g, false, frame);
+            make_frame(g, cfg, false, frame);
             lift(g, now, VTP_IDLE);
             /* The contacts rested before the lift, so there is no inertia. */
             g->may_coast = false;
             return true;
         }
-        make_frame(g, true, frame);
+        make_frame(g, cfg, true, frame);
         return true;
 
     case VTP_RESTING:
         g->pending_y += dy;
         step_zoom(g, cfg, now, same_key, frame);
         return true;
+
+    case VTP_TAPPING:
+        if (now - g->touched_at >= TAP_CONTACT_MS) {
+            make_frame(g, cfg, false, frame);
+            g->state = VTP_IDLE;
+            return true;
+        }
+        make_frame(g, cfg, true, frame);
+        return true;
     }
 
     /* Armed: touch down only once the ball moves. */
-    if (abs(g->pending_x) + abs(g->pending_y) <
-        (g->mode == VTP_MODE_ZOOM ? ZOOM_START : cfg->start_threshold)) {
+    if (abs(g->pending_x) + abs(g->pending_y) < start_threshold(g, cfg)) {
         return false;
     }
     touch_down(g, cfg, now);
-    make_frame(g, true, frame);
+    make_frame(g, cfg, true, frame);
     return true;
 }

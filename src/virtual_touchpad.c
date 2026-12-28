@@ -37,6 +37,12 @@ BUILD_ASSERT(DT_INST_PROP(0, coast_speed) >= 0 && DT_INST_PROP(0, coast_speed) <
 BUILD_ASSERT(DT_INST_PROP(0, zoom_counts) >= 50 && DT_INST_PROP(0, zoom_counts) <= 20000,
              "zoom-counts is out of range");
 
+BUILD_ASSERT(DT_INST_PROP(0, swipe_scale_y_percent) > 0 &&
+                 DT_INST_PROP(0, swipe_scale_y_percent) <= 1000,
+             "swipe-scale-y-percent is out of range");
+
+#define SWIPE_SCALE_Y (DT_INST_PROP(0, scale_percent) * DT_INST_PROP(0, swipe_scale_y_percent) / 100)
+
 #define FRAME_INTERVAL K_MSEC(VTP_FRAME_MS)
 
 static const struct vtp_gesture_config gesture_config = {
@@ -55,6 +61,7 @@ static const struct vtp_gesture_config gesture_config = {
 /* Shared between the input thread, the behavior and the frame work. */
 static struct k_spinlock lock;
 static enum vtp_mode held_mode;
+static enum vtp_mode pressed_mode; /* pressed since the last frame, even if released again */
 static int32_t motion_x, motion_y; /* sensor counts */
 static struct vtp_settle settle;
 
@@ -80,6 +87,10 @@ static enum vtp_mode to_mode(uint32_t binding_mode) {
         return VTP_MODE_SCROLL;
     case VTP_ZOOM:
         return VTP_MODE_ZOOM;
+    case VTP_3F:
+        return VTP_MODE_3F;
+    case VTP_4F:
+        return VTP_MODE_4F;
     default:
         return VTP_MODE_NONE;
     }
@@ -94,7 +105,7 @@ void virtual_touchpad_hold(uint32_t binding_mode) {
     }
     K_SPINLOCK(&lock) {
         start = held_mode == VTP_MODE_NONE;
-        held_mode = mode;
+        held_mode = pressed_mode = mode;
         motion_x = 0;
         motion_y = 0;
         vtp_settle_press(&settle);
@@ -119,8 +130,8 @@ void virtual_touchpad_release(uint32_t binding_mode) {
     }
 }
 
-static int32_t scale(int32_t counts, bool invert, int32_t *remainder) {
-    int32_t value = counts * DT_INST_PROP(0, scale_percent) * (invert ? -1 : 1) + *remainder;
+static int32_t scale(int32_t counts, int32_t percent, bool invert, int32_t *remainder) {
+    int32_t value = counts * percent * (invert ? -1 : 1) + *remainder;
     *remainder = value % 100;
     return value / 100;
 }
@@ -144,6 +155,7 @@ static void frame_work_handler(struct k_work *work) {
         K_SPINLOCK(&lock) {
             motion_x = 0;
             motion_y = 0;
+            pressed_mode = VTP_MODE_NONE;
             if (held_mode == VTP_MODE_NONE) {
                 k_timer_stop(&frame_timer);
             }
@@ -157,7 +169,9 @@ static void frame_work_handler(struct k_work *work) {
     }
 
     K_SPINLOCK(&lock) {
-        mode = held_mode;
+        /* The wireless link may deliver a press together with its release. */
+        mode = pressed_mode != VTP_MODE_NONE ? pressed_mode : held_mode;
+        pressed_mode = VTP_MODE_NONE;
         x = motion_x;
         y = motion_y;
         motion_x = 0;
@@ -169,9 +183,14 @@ static void frame_work_handler(struct k_work *work) {
     }
 
     enum vtp_gesture_state previous = gesture.state;
-    x = scale(x, DT_INST_PROP(0, invert_x), &remainder_x);
-    y = mode == VTP_MODE_ZOOM ? scale_zoom(y)
-                              : scale(y, DT_INST_PROP(0, invert_y), &remainder_y);
+    x = scale(x, DT_INST_PROP(0, scale_percent), DT_INST_PROP(0, invert_x), &remainder_x);
+    if (mode == VTP_MODE_ZOOM) {
+        y = scale_zoom(y);
+    } else {
+        bool swipe = mode == VTP_MODE_3F || mode == VTP_MODE_4F;
+        y = scale(y, swipe ? SWIPE_SCALE_Y : DT_INST_PROP(0, scale_percent),
+                  DT_INST_PROP(0, invert_y), &remainder_y);
+    }
     if (vtp_gesture_step(&gesture, &gesture_config, k_uptime_get_32(), mode, x, y, &frame)) {
         frame_unsent = vtp_usb_send(&frame) != 0;
     }
