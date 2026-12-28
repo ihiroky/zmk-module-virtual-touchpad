@@ -3,7 +3,7 @@ import os, shutil, subprocess, sys
 import yaml
 P = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 W = P + "/zmk-config-rokibo_rev2/.zmk/dya-studio"
-R = P + "/zmk-config-rokibo_rev2-touchpad"
+R = P + "/zmk-config-rokibo_rev2"
 O = P + "/zmk-module-virtual-touchpad/build/rokibo"
 os.makedirs(O+"/firmware",exist_ok=True)
 only=sys.argv[1:]

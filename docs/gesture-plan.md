@@ -168,14 +168,14 @@ READMEの「Trial build for Rokibo」でビルドする。
 2. ピンチ（済み）。実機のGNOMEで、LoupeとChromeのズームを確認した。
 3. 3本指と4本指のスワイプとタップ（済み）。テストとエミュレーションに加え、実機のGNOMEで3本指の上下左右と4本指の左右を確認した。タップと、上下を200%にした後の感度は未確認。
 4. Windowsでの確認と調整。
-5. 公開。モジュールをGitHubに置き、rokibo側の`config/west.yml`に追加する。それまでrokibo側のCIは失敗する。
+5. 公開。モジュールはGitHubに置いた。PRをマージした後、rokibo側の`config/west.yml`に追加する。それまでrokibo側のCIは失敗する。
 
 ## リポジトリの状態
 
 | 場所 | ブランチ | 状態 |
 |---|---|---|
-| `zmk-module-virtual-touchpad` | `feat/two-finger-scroll` | 3本指、4本指までコミット済み。リモートなし |
-| `zmk-config-rokibo_rev2-touchpad`（worktree） | `feat/virtual-touchpad` | 3本指、4本指のキー割り当てまでコミット済み。未プッシュ |
+| `zmk-module-virtual-touchpad` | `feat/virtual-touchpad` | 3本指、4本指までコミット済み。GitHubで公開、PRは未作成 |
+| `zmk-config-rokibo_rev2` | `feat/virtual-touchpad` | 3本指、4本指のキー割り当てまでコミット済み。未プッシュ |
 
 ドングルには、3本指、4本指を加えた版（`coast-ms`が0、`zoom-counts`が400、`swipe-scale-y-percent`が200）を2026-12-28に書き込んだ。
 ChromeはX11モード（`--ozone-platform=x11`）で起動しているとピンチに反応しない。
