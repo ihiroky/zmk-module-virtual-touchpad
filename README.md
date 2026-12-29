@@ -225,10 +225,54 @@ the ball, taps for about 50 ms. A longer press without motion does nothing.
 After the release of any key, motion is dropped until the ball comes to rest, so
 that the cursor does not interrupt inertial scrolling.
 
+### 5. Change the parameters at runtime (optional)
+
+With this, [DYA Studio](https://studio.dya.cormoran.works) can change all
+[parameters](#parameters) but `hid-index`, `width` and `height` without a new
+firmware. It needs a ZMK with the custom Studio RPC protocol, such as
+[cormoran/zmk](https://github.com/cormoran/zmk) `main+dya`, and
+[zmk-feature-custom-settings](https://github.com/cormoran/zmk-feature-custom-settings)
+in `config/west.yml`:
+
+```yaml
+    - name: zmk-feature-custom-settings
+      remote: cormoran # url-base: https://github.com/cormoran
+      revision: main # better: a commit hash
+```
+
+In the `.conf` of the keyboard, or of the central, in addition to what
+[ZMK Studio](https://zmk.dev/docs/features/studio) needs:
+
+```conf
+CONFIG_ZMK_STUDIO=y
+CONFIG_ZMK_CUSTOM_SETTINGS=y
+CONFIG_ZMK_CUSTOM_SETTINGS_STUDIO_RPC=y
+CONFIG_ZMK_VIRTUAL_TOUCHPAD_STUDIO_RPC=y
+CONFIG_ZMK_STUDIO_RPC_RX_BUF_SIZE=128
+CONFIG_ZMK_LOW_PRIORITY_THREAD_STACK_SIZE=2048
+```
+
+DYA Studio lists the parameters in the advanced settings of its settings page,
+under `ihiroky__virtual_touchpad`. Their names have underscores there, for
+example `scale_percent`.
+
+- A change works at once, but is lost at the next start unless it is saved.
+  Discarding returns to the saved values, resetting to the ones in the
+  devicetree.
+- A saved value wins over the devicetree, also after flashing a firmware with
+  another one. Reset the parameter to use the new value.
+- Reading works while Studio is locked. Changing needs `&studio_unlock`.
+- The values are stored on the part that runs the keymap. A dongle and a central
+  half have their own.
+
+Other clients can use the RPC of zmk-feature-custom-settings; this module has no
+messages of its own.
+
 ## Parameters
 
 Properties of the input processor. Only `hid-index` is required. The build fails
-if a value is outside the range given here.
+if a value is outside the range given here. Values set at runtime have the same
+ranges.
 
 Finger travel is in units of 0.01 mm on the virtual pad. With the default
 `scale-percent` of 400, one sensor count moves the fingers by 0.04 mm.
@@ -261,12 +305,12 @@ scrolls down. Swipes are inverted as well: rolling the ball up is a swipe down.
 
 ### Touching down and lifting
 
-| Property | Default | Applies to | Meaning |
-|---|---|---|---|
-| `start-threshold` | 8 | Scroll, swipe | Finger travel needed before the fingers touch down, in 0.01 mm. Swipes need at least 100, so that a wobble does not prevent a tap. |
-| `min-contact-ms` | 350 | All but taps | A touch that hardly moved is held at least this long, so that the host does not take it for a tap (a right click with two fingers) |
-| `settle-ms` | 80 | All | After the release, motion is dropped until the ball has rested this long |
-| `settle-max-ms` | 1000 | All | Motion is dropped for at most this long after the release |
+| Property | Default | Range | Applies to | Meaning |
+|---|---|---|---|---|
+| `start-threshold` | 8 | 0 to 10000 | Scroll, swipe | Finger travel needed before the fingers touch down, in 0.01 mm. Swipes need at least 100, so that a wobble does not prevent a tap. |
+| `min-contact-ms` | 350 | 0 to 10000 | All but taps | A touch that hardly moved is held at least this long, so that the host does not take it for a tap (a right click with two fingers) |
+| `settle-ms` | 80 | 0 to 10000 | All | After the release, motion is dropped until the ball has rested this long |
+| `settle-max-ms` | 1000 | 0 to 60000 | All | Motion is dropped for at most this long after the release |
 
 ### Inertia
 
@@ -275,11 +319,11 @@ These also decide when a swipe is completed with the key still held.
 | Property | Default | Range | Meaning |
 |---|---|---|---|
 | `coast-speed` | 70 | 0 to 2000 | The fingers must have moved at least this fast, in mm/s, to be lifted when the ball slows down. With 0 they stay down until the release or the edge. |
-| `coast-drop-percent` | 80 | | The ball counts as slowing down below this part of its top speed |
-| `coast-boost-percent` | 100 | | Speed of the fingers at the lift, in percent of the ball's top speed. More gives longer inertia. |
-| `coast-stop` | 100 | | Finger travel within about 0.1 s that counts as moving the ball again, in 0.01 mm. Less is taken for wobble of the resting ball. |
-| `coast-ms` | 0 | | Ends inertial scrolling after this time, for example 900. With 0 the host decides. Scrolling only. |
-| `inertia-ms` | 3000 | | How long the host is assumed to scroll by inertia. Pressing the scroll or zoom key within this time after a lift stops it. |
+| `coast-drop-percent` | 80 | 0 to 100 | The ball counts as slowing down below this part of its top speed |
+| `coast-boost-percent` | 100 | 0 to 1000 | Speed of the fingers at the lift, in percent of the ball's top speed. More gives longer inertia. |
+| `coast-stop` | 100 | 0 to 10000 | Finger travel within about 0.1 s that counts as moving the ball again, in 0.01 mm. Less is taken for wobble of the resting ball. |
+| `coast-ms` | 0 | 0 to 60000 | Ends inertial scrolling after this time, for example 900. With 0 the host decides. Scrolling only. |
+| `inertia-ms` | 3000 | 0 to 60000 | How long the host is assumed to scroll by inertia. Pressing the scroll or zoom key within this time after a lift stops it. |
 
 ### Tuning
 
@@ -307,6 +351,7 @@ this module was developed on, uses `width = <20000>`,
 | Option | Default | Meaning |
 |---|---|---|
 | `CONFIG_ZMK_VIRTUAL_TOUCHPAD` | y with the input processor in the devicetree | Enables the module. Needs `CONFIG_ZMK_USB` and `CONFIG_ZMK_POINTING`, and the central of a split keyboard. |
+| `CONFIG_ZMK_VIRTUAL_TOUCHPAD_STUDIO_RPC` | n | Allows to [change the parameters at runtime](#5-change-the-parameters-at-runtime-optional). Needs `CONFIG_ZMK_CUSTOM_SETTINGS_STUDIO_RPC`. |
 | `CONFIG_ZMK_VIRTUAL_TOUCHPAD_STACK_SIZE` | 1024 | Stack size of its work queue |
 | `CONFIG_ZMK_VIRTUAL_TOUCHPAD_THREAD_PRIORITY` | 5 | Priority of its work queue |
 | `CONFIG_ZMK_VIRTUAL_TOUCHPAD_LOG_LEVEL_DBG` | n | Logs the changes of the gesture state |
@@ -325,12 +370,16 @@ docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/module" -w /module
     zmkfirmware/zmk-build-arm:4.1 tests/build-firmware.sh zmkfirmware/zmk main
 ```
 
+With `studio` as a third argument, and `cormoran/zmk` `main+dya`, the parameters
+can be changed at runtime. This also runs `tests/studio`, which changes, saves
+and resets them in a firmware for the build host.
+
 Without a container, set `WORKSPACE` to a directory outside if the module is
 itself part of a west workspace.
 
 GitHub Actions runs both for every pull request and every push to `main`, the
-build with `cormoran/zmk` `main+dya` and with the official `main`. The build does
-not show that the firmware works on a keyboard.
+build with `cormoran/zmk` `main+dya`, with and without `studio`, and with the
+official `main`. The build does not show that the firmware works on a keyboard.
 
 `tests/emulate.py` creates the touchpad on Linux through `/dev/uhid`, without a
 keyboard, and checks how the kernel and libinput read it. It covers neither the

@@ -12,4 +12,6 @@ if(CONFIG_ZMK_VIRTUAL_TOUCHPAD)
         ${CMAKE_CURRENT_SOURCE_DIR}/src/gesture.c
         ${CMAKE_CURRENT_SOURCE_DIR}/src/usb_ptp.c
         ${CMAKE_CURRENT_SOURCE_DIR}/src/virtual_touchpad.c)
+    target_sources_ifdef(CONFIG_ZMK_VIRTUAL_TOUCHPAD_STUDIO_RPC app PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/studio_settings.c)
 endif()
