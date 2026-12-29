@@ -2,6 +2,8 @@
 # Build a minimal firmware with the module, to check the code that needs Zephyr.
 # Usage: tests/build-firmware.sh REPOSITORY REVISION
 # Needs west and the Zephyr SDK, for example from the zmkfirmware/zmk-build-arm image.
+# WORKSPACE sets the directory for ZMK and the build, build/firmware by default. It must
+# not be inside another west workspace.
 set -eu
 if [ $# -ne 2 ]; then
     echo "Usage: $0 REPOSITORY REVISION, for example zmkfirmware/zmk main" >&2
@@ -10,7 +12,9 @@ fi
 repository=$1
 revision=$2
 module=$(cd "$(dirname "$0")/.." && pwd)
-workspace=$module/build/firmware/$repository
+root=${WORKSPACE:-$module/build/firmware}
+mkdir -p "$root"
+workspace=$(cd "$root" && pwd)/$repository
 build=$workspace/build
 
 mkdir -p "$workspace"

@@ -325,6 +325,9 @@ docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/module" -w /module
     zmkfirmware/zmk-build-arm:4.1 tests/build-firmware.sh zmkfirmware/zmk main
 ```
 
+Without a container, set `WORKSPACE` to a directory outside if the module is
+itself part of a west workspace.
+
 GitHub Actions runs both for every pull request and every push to `main`, the
 build with `cormoran/zmk` `main+dya` and with the official `main`. The build does
 not show that the firmware works on a keyboard.
