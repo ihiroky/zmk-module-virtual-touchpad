@@ -36,9 +36,9 @@ certification status.
   `INPUT_REL_Y`), with positive values to the right and down.
 - **ZMK on Zephyr 4.1** with the USB device stack that provides `usb_hid`. Built
   and used with [cormoran/zmk](https://github.com/cormoran/zmk) `main+dya`. The
-  official [zmkfirmware/zmk](https://github.com/zmkfirmware/zmk) `main` probably
-  works as well, because the module uses nothing specific to the fork, but this
-  is untested.
+  module also builds with the official
+  [zmkfirmware/zmk](https://github.com/zmkfirmware/zmk) `main`, but this has not
+  been tried on hardware.
 - **A free USB HID instance and IN endpoint.** The touchpad is a HID interface of
   its own, next to ZMK's keyboard and mouse.
 - On a split keyboard, the module runs on the central. The sensor may be on a
@@ -316,8 +316,21 @@ this module was developed on, uses `width = <20000>`,
 `tests/run.sh` tests the gesture logic with the host compiler.
 `tests/run.sh descriptor` prints the report descriptor.
 
+`tests/build-firmware.sh` builds a minimal firmware, configured in
+`tests/firmware`, against a given ZMK repository and revision. It needs the build
+environment of ZMK, for example its container image:
+
+```sh
+docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/module" -w /module \
+    zmkfirmware/zmk-build-arm:4.1 tests/build-firmware.sh zmkfirmware/zmk main
+```
+
+GitHub Actions runs both for every pull request and every push to `main`, the
+build with `cormoran/zmk` `main+dya` and with the official `main`. The build does
+not show that the firmware works on a keyboard.
+
 `tests/emulate.py` creates the touchpad on Linux through `/dev/uhid`, without a
 keyboard, and checks how the kernel and libinput read it. It covers neither the
 USB code of the firmware nor Windows' own behavior. With `--visible` the desktop
 sees the gestures as well. A text argument selects scenarios by name,
-for example `tests/emulate.py --visible zoom`.
+for example `tests/emulate.py --visible zoom`. It is not part of the CI.

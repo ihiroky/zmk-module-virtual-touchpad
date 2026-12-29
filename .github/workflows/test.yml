@@ -1,0 +1,36 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  gesture:
+    name: Gesture logic
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - run: tests/run.sh
+
+  firmware:
+    name: Firmware (${{ matrix.repository }} ${{ matrix.revision }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container:
+      image: zmkfirmware/zmk-build-arm:4.1@sha256:edb1c953438c6f720ddb79c3762f3972013b7fbbaf4fff3592fc869983e7afc5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - repository: cormoran/zmk
+            revision: main+dya
+          - repository: zmkfirmware/zmk
+            revision: main
+    steps:
+      - uses: actions/checkout@v6
+      - run: tests/build-firmware.sh ${{ matrix.repository }} ${{ matrix.revision }}
