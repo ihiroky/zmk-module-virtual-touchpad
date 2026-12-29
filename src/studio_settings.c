@@ -40,6 +40,12 @@ static bool handle_request(const zmk_custom_CallRequest *request, pb_callback_t 
 
 ZMK_RPC_CUSTOM_SUBSYSTEM(ihiroky__virtual_touchpad, &subsystem_meta, handle_request);
 
+/* The defaults have to be valid settings as well. */
+#define ASSERT_RANGE(name, member, min, max)                                                       \
+    BUILD_ASSERT(DT_INST_PROP(0, name) >= (min) && DT_INST_PROP(0, name) <= (max),                 \
+                 #name " is out of range");
+VTP_INT_PARAMS(ASSERT_RANGE)
+
 /* Reading works while Studio is locked, changing does not. */
 #define DEFINE_SETTING(name, type, default_value, constraint)                                      \
     ZMK_CUSTOM_SETTING_DEFINE(setting_##name, SUBSYSTEM_ID, #name, type, default_value,            \

@@ -29,10 +29,18 @@ BUILD_ASSERT(DT_INST_PROP(0, width) >= 6400 && DT_INST_PROP(0, width) <= INT16_M
              "width is out of range");
 BUILD_ASSERT(DT_INST_PROP(0, height) >= 3200 && DT_INST_PROP(0, height) <= INT16_MAX,
              "height is out of range");
-#define ASSERT_RANGE(name, member, min, max)                                                       \
-    BUILD_ASSERT(DT_INST_PROP(0, name) >= (min) && DT_INST_PROP(0, name) <= (max),                 \
-                 #name " is out of range");
-VTP_INT_PARAMS(ASSERT_RANGE)
+BUILD_ASSERT(DT_INST_PROP(0, scale_percent) > 0 && DT_INST_PROP(0, scale_percent) <= 10000,
+             "scale-percent is out of range");
+
+BUILD_ASSERT(DT_INST_PROP(0, coast_speed) >= 0 && DT_INST_PROP(0, coast_speed) <= 2000,
+             "coast-speed is out of range");
+
+BUILD_ASSERT(DT_INST_PROP(0, zoom_counts) >= 50 && DT_INST_PROP(0, zoom_counts) <= 20000,
+             "zoom-counts is out of range");
+
+BUILD_ASSERT(DT_INST_PROP(0, swipe_scale_y_percent) > 0 &&
+                 DT_INST_PROP(0, swipe_scale_y_percent) <= 1000,
+             "swipe-scale-y-percent is out of range");
 
 #define FRAME_INTERVAL K_MSEC(VTP_FRAME_MS)
 
@@ -53,6 +61,7 @@ static struct vtp_params current_params = {
 };
 
 /* Used by the frame work only. */
+static struct vtp_params params; /* of the current gesture */
 static struct vtp_gesture gesture;
 static struct vtp_frame frame;
 static bool frame_unsent;
@@ -69,14 +78,14 @@ static K_TIMER_DEFINE(frame_timer, frame_tick, NULL);
 static void frame_tick(struct k_timer *timer) { k_work_submit_to_queue(&work_queue, &frame_work); }
 
 struct vtp_params vtp_params_get(void) {
-    struct vtp_params params;
+    struct vtp_params result;
 
-    K_SPINLOCK(&lock) { params = current_params; }
-    return params;
+    K_SPINLOCK(&lock) { result = current_params; }
+    return result;
 }
 
-void vtp_params_set(const struct vtp_params *params) {
-    K_SPINLOCK(&lock) { current_params = *params; }
+void vtp_params_set(const struct vtp_params *new_params) {
+    K_SPINLOCK(&lock) { current_params = *new_params; }
 }
 
 static enum vtp_mode to_mode(uint32_t binding_mode) {
@@ -142,7 +151,6 @@ static int32_t scale_zoom(int32_t counts, int32_t zoom_counts, bool invert) {
 }
 
 static void frame_work_handler(struct k_work *work) {
-    struct vtp_params params;
     enum vtp_mode mode;
     int32_t x, y;
 
@@ -167,7 +175,14 @@ static void frame_work_handler(struct k_work *work) {
     }
 
     K_SPINLOCK(&lock) {
-        params = current_params;
+        /*
+         * New values wait for the next key press. In the middle of a gesture a lower
+         * scale would look like the ball slowing down, and start inertial scrolling.
+         */
+        if (pressed_mode != VTP_MODE_NONE || gesture.state == VTP_IDLE) {
+            params = current_params;
+            remainder_x = remainder_y = remainder_zoom = 0;
+        }
         /* The wireless link may deliver a press together with its release. */
         mode = pressed_mode != VTP_MODE_NONE ? pressed_mode : held_mode;
         pressed_mode = VTP_MODE_NONE;

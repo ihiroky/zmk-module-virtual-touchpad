@@ -256,7 +256,7 @@ DYA Studio lists the parameters in the advanced settings of its settings page,
 under `ihiroky__virtual_touchpad`. Their names have underscores there, for
 example `scale_percent`.
 
-- A change works at once, but is lost at the next start unless it is saved.
+- A change works from the next key press on, but is lost at the next start unless it is saved.
   Discarding returns to the saved values, resetting to the ones in the
   devicetree.
 - A saved value wins over the devicetree, also after flashing a firmware with
@@ -271,8 +271,8 @@ messages of its own.
 ## Parameters
 
 Properties of the input processor. Only `hid-index` is required. The build fails
-if a value is outside the range given here. Values set at runtime have the same
-ranges.
+if a value is outside the range given here. Ranges marked with * only apply if the
+parameters can be [changed at runtime](#5-change-the-parameters-at-runtime-optional).
 
 Finger travel is in units of 0.01 mm on the virtual pad. With the default
 `scale-percent` of 400, one sensor count moves the fingers by 0.04 mm.
@@ -307,10 +307,10 @@ scrolls down. Swipes are inverted as well: rolling the ball up is a swipe down.
 
 | Property | Default | Range | Applies to | Meaning |
 |---|---|---|---|---|
-| `start-threshold` | 8 | 0 to 10000 | Scroll, swipe | Finger travel needed before the fingers touch down, in 0.01 mm. Swipes need at least 100, so that a wobble does not prevent a tap. |
-| `min-contact-ms` | 350 | 0 to 10000 | All but taps | A touch that hardly moved is held at least this long, so that the host does not take it for a tap (a right click with two fingers) |
-| `settle-ms` | 80 | 0 to 10000 | All | After the release, motion is dropped until the ball has rested this long |
-| `settle-max-ms` | 1000 | 0 to 60000 | All | Motion is dropped for at most this long after the release |
+| `start-threshold` | 8 | 0 to 10000 * | Scroll, swipe | Finger travel needed before the fingers touch down, in 0.01 mm. Swipes need at least 100, so that a wobble does not prevent a tap. |
+| `min-contact-ms` | 350 | 0 to 10000 * | All but taps | A touch that hardly moved is held at least this long, so that the host does not take it for a tap (a right click with two fingers) |
+| `settle-ms` | 80 | 0 to 10000 * | All | After the release, motion is dropped until the ball has rested this long |
+| `settle-max-ms` | 1000 | 0 to 60000 * | All | Motion is dropped for at most this long after the release |
 
 ### Inertia
 
@@ -319,11 +319,11 @@ These also decide when a swipe is completed with the key still held.
 | Property | Default | Range | Meaning |
 |---|---|---|---|
 | `coast-speed` | 70 | 0 to 2000 | The fingers must have moved at least this fast, in mm/s, to be lifted when the ball slows down. With 0 they stay down until the release or the edge. |
-| `coast-drop-percent` | 80 | 0 to 100 | The ball counts as slowing down below this part of its top speed |
-| `coast-boost-percent` | 100 | 0 to 1000 | Speed of the fingers at the lift, in percent of the ball's top speed. More gives longer inertia. |
-| `coast-stop` | 100 | 0 to 10000 | Finger travel within about 0.1 s that counts as moving the ball again, in 0.01 mm. Less is taken for wobble of the resting ball. |
-| `coast-ms` | 0 | 0 to 60000 | Ends inertial scrolling after this time, for example 900. With 0 the host decides. Scrolling only. |
-| `inertia-ms` | 3000 | 0 to 60000 | How long the host is assumed to scroll by inertia. Pressing the scroll or zoom key within this time after a lift stops it. |
+| `coast-drop-percent` | 80 | 0 to 100 * | The ball counts as slowing down below this part of its top speed |
+| `coast-boost-percent` | 100 | 0 to 1000 * | Speed of the fingers at the lift, in percent of the ball's top speed. More gives longer inertia. |
+| `coast-stop` | 100 | 0 to 10000 * | Finger travel within about 0.1 s that counts as moving the ball again, in 0.01 mm. Less is taken for wobble of the resting ball. |
+| `coast-ms` | 0 | 0 to 60000 * | Ends inertial scrolling after this time, for example 900. With 0 the host decides. Scrolling only. |
+| `inertia-ms` | 3000 | 0 to 60000 * | How long the host is assumed to scroll by inertia. Pressing the scroll or zoom key within this time after a lift stops it. |
 
 ### Tuning
 

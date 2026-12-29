@@ -48,5 +48,5 @@ struct vtp_params {
     X(invert_zoom)
 
 struct vtp_params vtp_params_get(void);
-/* Takes effect with the next frame, also in the middle of a gesture. */
-void vtp_params_set(const struct vtp_params *params);
+/* Takes effect with the next key press. */
+void vtp_params_set(const struct vtp_params *new_params);
