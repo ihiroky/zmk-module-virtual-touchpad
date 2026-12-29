@@ -43,9 +43,12 @@ Windowsの既定のジェスチャーに、トラックボールとキーで反�
 |---|---|
 | `src/gesture.c`、`gesture.h` | 指の状態機械。Zephyrに依存せず、PC上でテストできる |
 | `src/virtual_touchpad.c` | input processor。動きを溜め、8 msごとに`vtp_gesture_step()`を呼ぶ |
+| `src/params.h` | 実行時に変えられるパラメータと範囲の一覧。既定値はdevicetreeの値 |
+| `src/studio_settings.c` | パラメータをzmk-feature-custom-settingsに登録し、変更を反映する。`CONFIG_ZMK_VIRTUAL_TOUCHPAD_STUDIO_RPC`が有効なときだけビルドする |
 | `src/usb_ptp.c`、`descriptor.h` | HIDインターフェース。5本指まで宣言している |
 | `src/behavior_virtual_touchpad.c` | `&vtp`。引数をそのまま渡す。未対応の値は`virtual_touchpad.c`の`to_mode()`が無視する |
 | `tests/gesture_test.c` | 状態機械のテスト。`tests/run.sh`で実行 |
+| `tests/studio` | パラメータの変更、保存、リセットのテスト。`tests/build-firmware.sh`に`studio`を付けると実行 |
 | `tests/emulate.py` | uhidで仮想デバイスを作り、libinputの解釈を確かめる |
 
 長さは0.01 mm、時間はms。状態は次のとおり。

@@ -18,7 +18,7 @@ jobs:
       - run: tests/run.sh
 
   firmware:
-    name: Firmware (${{ matrix.repository }} ${{ matrix.revision }})
+    name: Firmware (${{ matrix.repository }} ${{ matrix.revision }}${{ matrix.studio && ', ' }}${{ matrix.studio }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     container:
@@ -29,8 +29,11 @@ jobs:
         include:
           - repository: cormoran/zmk
             revision: main+dya
+          - repository: cormoran/zmk
+            revision: main+dya
+            studio: studio
           - repository: zmkfirmware/zmk
             revision: main
     steps:
       - uses: actions/checkout@v6
-      - run: tests/build-firmware.sh ${{ matrix.repository }} ${{ matrix.revision }}
+      - run: tests/build-firmware.sh ${{ matrix.repository }} ${{ matrix.revision }} ${{ matrix.studio }}

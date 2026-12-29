@@ -18,6 +18,14 @@ config ZMK_VIRTUAL_TOUCHPAD_THREAD_PRIORITY
     int "Priority of the virtual touchpad work queue"
     default 5
 
+config ZMK_VIRTUAL_TOUCHPAD_STUDIO_RPC
+    bool "Change the virtual touchpad parameters over Studio RPC"
+    depends on ZMK_CUSTOM_SETTINGS_STUDIO_RPC
+    help
+      Register the parameters with zmk-feature-custom-settings, so that DYA
+      Studio can change and store them. Needs that module and a ZMK with the
+      custom Studio RPC protocol, for example cormoran/zmk.
+
 module = ZMK_VIRTUAL_TOUCHPAD
 module-str = virtual touchpad
 source "subsys/logging/Kconfig.template.log_config"
