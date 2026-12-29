@@ -1,0 +1,41 @@
+/*
+ * Copyright (c) 2026 ihiroky
+ *
+ * SPDX-License-Identifier: MIT
+ *
+ * Minimal configuration for ZMK's tester_xiao shield, to build the module only.
+ */
+
+#include <behaviors.dtsi>
+#include <behaviors/virtual_touchpad.dtsi>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+
+/ {
+    /* Stands in for a trackball sensor. */
+    trackball: trackball {
+        compatible = "zmk,input-mock";
+        event-period = <10>;
+        events = <INPUT_EV_REL INPUT_REL_X 1 0>, <INPUT_EV_REL INPUT_REL_Y 1 1>;
+    };
+
+    virtual_touchpad: virtual_touchpad_processor {
+        compatible = "ihiroky,input-processor-virtual-touchpad";
+        #input-processor-cells = <0>;
+        hid-index = <1>;
+    };
+
+    trackball_listener: trackball_listener {
+        compatible = "zmk,input-listener";
+        device = <&trackball>;
+        input-processors = <&virtual_touchpad>;
+    };
+
+    keymap {
+        compatible = "zmk,keymap";
+
+        default_layer {
+            bindings = <&vtp VTP_SCROLL &vtp VTP_ZOOM &vtp VTP_3F &vtp VTP_4F
+                        &none &none &none &none &none &none &none>;
+        };
+    };
+};
