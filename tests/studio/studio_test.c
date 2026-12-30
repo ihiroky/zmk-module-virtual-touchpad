@@ -32,13 +32,14 @@
         }                                                                                          \
     } while (0)
 
-/* What an earlier session stored. The last value is out of range. */
+/* What an earlier session stored: a value, one out of range, and one of a removed parameter. */
 static const struct record {
     const char *name;
     int32_t value;
 } stored[] = {
     {PREFIX "coast_ms", 900},
-    {PREFIX "scale_percent", 0},
+    {PREFIX "scroll_scale_percent", 0},
+    {PREFIX "scale_percent", 900},
 };
 static int saves;
 
@@ -111,7 +112,7 @@ static void test(struct k_work *work) {
     /* Stored values replace the ones from the devicetree, unless they are out of range. */
     struct vtp_params params = vtp_params_get();
     CHECK(params.gesture.coast_ms == 900);
-    CHECK(params.scale_percent == 400);
+    CHECK(params.scroll_scale_percent == 400 && params.swipe_scale_percent == 800);
     CHECK(params.zoom_counts == 400);
     CHECK(params.invert_x && !params.invert_y && !params.invert_zoom);
     CHECK(params.gesture.width == 10160 && params.gesture.height == 6985);

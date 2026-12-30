@@ -254,7 +254,7 @@ CONFIG_ZMK_LOW_PRIORITY_THREAD_STACK_SIZE=2048
 
 DYA Studio lists the parameters in the advanced settings of its settings page,
 under `ihiroky__virtual_touchpad`. Their names have underscores there, for
-example `scale_percent`.
+example `scroll_scale_percent`.
 
 - A change works from the next key press on, but is lost at the next start unless it is saved.
   Discarding returns to the saved values, resetting to the ones in the
@@ -275,7 +275,7 @@ if a value is outside the range given here. Ranges marked with * only apply if t
 parameters can be [changed at runtime](#5-change-the-parameters-at-runtime-optional).
 
 Finger travel is in units of 0.01 mm on the virtual pad. With the default
-`scale-percent` of 400, one sensor count moves the fingers by 0.04 mm.
+`scroll-scale-percent` and `swipe-scale-percent` of 400, one sensor count moves the fingers by 0.04 mm.
 
 ### Device
 
@@ -293,8 +293,8 @@ real one is not known yet.
 
 | Property | Default | Range | Applies to | Meaning |
 |---|---|---|---|---|
-| `scale-percent` | 400 | 1 to 10000 | Scroll, swipe | Finger travel per sensor count, in percent of 0.01 mm. More is faster. |
-| `swipe-scale-y-percent` | 100 | 1 to 1000 | Vertical swipe | Additional scale, in percent of `scale-percent` |
+| `scroll-scale-percent` | 400 | 1 to 10000 | Scroll | Finger travel per sensor count, in percent of 0.01 mm. More is faster. |
+| `swipe-scale-percent` | 400 | 1 to 10000 | Swipe | The same for three- and four-finger swipes. Independent of `scroll-scale-percent`. |
 | `zoom-counts` | 1200 | 50 to 20000 | Zoom | Sensor counts that double or halve the distance of the fingers. **Less** is faster. |
 | `invert-x` | off | | Scroll, swipe | Move the fingers left when the ball rolls right |
 | `invert-y` | off | | Scroll, swipe | Move the fingers up when the ball rolls down |
@@ -329,10 +329,10 @@ These also decide when a swipe is completed with the key still held.
 
 | Problem | Change |
 |---|---|
-| Scrolling and swiping are too slow or too fast | `scale-percent` |
-| Only vertical swipes are | `swipe-scale-y-percent` |
+| Scrolling is too slow or too fast | `scroll-scale-percent` |
+| Swiping is too slow or too fast | `swipe-scale-percent` |
 | Zooming is too slow | Lower `zoom-counts` |
-| The fingers reach the edge too often | Raise `width` and `height`, or lower `scale-percent` |
+| The fingers reach the edge too often | Raise `width` and `height`, or lower `scroll-scale-percent` or `swipe-scale-percent` |
 | Inertia does not start | Lower `coast-speed`, or raise `coast-drop-percent` |
 | Inertia is too short | Raise `coast-boost-percent` |
 | Inertia goes on for too long | Set `coast-ms` |
@@ -343,7 +343,7 @@ These also decide when a swipe is completed with the key still held.
 As an example, the trackball of the
 [Rokibo](https://github.com/ihiroky/zmk-config-rokibo_rev2), the split keyboard
 this module was developed on, uses `width = <20000>`,
-`height = <16000>`, `zoom-counts = <400>`, `swipe-scale-y-percent = <200>`,
+`height = <16000>`, `zoom-counts = <400>`, `swipe-scale-percent = <800>`,
 `invert-x` and `invert-y`.
 
 ### Kconfig

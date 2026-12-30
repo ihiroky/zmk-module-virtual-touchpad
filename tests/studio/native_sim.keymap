@@ -29,6 +29,7 @@
         compatible = "ihiroky,input-processor-virtual-touchpad";
         #input-processor-cells = <0>;
         hid-index = <1>;
+        swipe-scale-percent = <800>;
         zoom-counts = <400>;
         invert-x;
     };
