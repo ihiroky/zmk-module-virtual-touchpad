@@ -13,6 +13,7 @@
 
 #include "../src/descriptor.h"
 #include "../src/gesture.h"
+#include "../src/params.h"
 
 #define FRAME_MS 8
 #define NONE VTP_MODE_NONE
@@ -556,6 +557,13 @@ static void test_random(void) {
     CHECK(!touching && touches == lifts && g.state == VTP_IDLE);
 }
 
+static void test_scale_by_mode(void) {
+    const struct vtp_params params = {.scroll_scale_percent = 300, .swipe_scale_percent = 700};
+    CHECK(vtp_scale_percent(&params, SCROLL) == 300);
+    CHECK(vtp_scale_percent(&params, SWIPE3) == 700);
+    CHECK(vtp_scale_percent(&params, SWIPE4) == 700);
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && strcmp(argv[1], "descriptor") == 0) {
         static const uint8_t descriptor[] = PTP_REPORT_DESCRIPTOR(20000, 16000);
@@ -600,6 +608,7 @@ int main(int argc, char **argv) {
         test_tap_after_motion(mode);
     }
     test_swipe_on_a_small_pad();
+    test_scale_by_mode();
     test_random();
     printf("ok\n");
     return 0;

@@ -20,16 +20,17 @@ properties:
     type: int
     default: 6985
     description: Reported touchpad height in 0.01 mm (Windows requires at least 3200)
-  scale-percent:
+  scroll-scale-percent:
     type: int
     default: 400
-    description: Finger travel per sensor count, in percent of 0.01 mm
-  swipe-scale-y-percent:
-    type: int
-    default: 100
     description: |
-      Additional scale for vertical three- and four-finger swipes, in percent of
-      scale-percent
+      Finger travel per sensor count while scrolling, in percent of 0.01 mm
+  swipe-scale-percent:
+    type: int
+    default: 400
+    description: |
+      Finger travel per sensor count in three- and four-finger swipes, in percent
+      of 0.01 mm. Independent of scroll-scale-percent.
   invert-x:
     type: boolean
     description: Move the fingers left when the ball rolls right

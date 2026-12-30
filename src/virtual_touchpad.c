@@ -29,18 +29,19 @@ BUILD_ASSERT(DT_INST_PROP(0, width) >= 6400 && DT_INST_PROP(0, width) <= INT16_M
              "width is out of range");
 BUILD_ASSERT(DT_INST_PROP(0, height) >= 3200 && DT_INST_PROP(0, height) <= INT16_MAX,
              "height is out of range");
-BUILD_ASSERT(DT_INST_PROP(0, scale_percent) > 0 && DT_INST_PROP(0, scale_percent) <= 10000,
-             "scale-percent is out of range");
+BUILD_ASSERT(DT_INST_PROP(0, scroll_scale_percent) > 0 &&
+                 DT_INST_PROP(0, scroll_scale_percent) <= 10000,
+             "scroll-scale-percent is out of range");
+
+BUILD_ASSERT(DT_INST_PROP(0, swipe_scale_percent) > 0 &&
+                 DT_INST_PROP(0, swipe_scale_percent) <= 10000,
+             "swipe-scale-percent is out of range");
 
 BUILD_ASSERT(DT_INST_PROP(0, coast_speed) >= 0 && DT_INST_PROP(0, coast_speed) <= 2000,
              "coast-speed is out of range");
 
 BUILD_ASSERT(DT_INST_PROP(0, zoom_counts) >= 50 && DT_INST_PROP(0, zoom_counts) <= 20000,
              "zoom-counts is out of range");
-
-BUILD_ASSERT(DT_INST_PROP(0, swipe_scale_y_percent) > 0 &&
-                 DT_INST_PROP(0, swipe_scale_y_percent) <= 1000,
-             "swipe-scale-y-percent is out of range");
 
 #define FRAME_INTERVAL K_MSEC(VTP_FRAME_MS)
 
@@ -197,14 +198,11 @@ static void frame_work_handler(struct k_work *work) {
     }
 
     enum vtp_gesture_state previous = gesture.state;
-    x = scale(x, params.scale_percent, params.invert_x, &remainder_x);
+    int32_t percent = vtp_scale_percent(&params, mode);
+    x = scale(x, percent, params.invert_x, &remainder_x);
     if (mode == VTP_MODE_ZOOM) {
         y = scale_zoom(y, params.zoom_counts, params.invert_zoom);
     } else {
-        int32_t percent = params.scale_percent;
-        if (mode == VTP_MODE_3F || mode == VTP_MODE_4F) {
-            percent = percent * params.swipe_scale_y_percent / 100;
-        }
         y = scale(y, percent, params.invert_y, &remainder_y);
     }
     if (vtp_gesture_step(&gesture, &params.gesture, k_uptime_get_32(), mode, x, y, &frame)) {
