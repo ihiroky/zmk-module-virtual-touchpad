@@ -1,0 +1,87 @@
+// Messages of the Studio subsystem "ihiroky__virtual_touchpad".
+//
+// Firmware before these messages answers every request to this subsystem with
+// the generic error of ZMK Studio (meta.simple_error), also while it is locked.
+syntax = "proto3";
+
+package ihiroky.virtual_touchpad;
+
+// The README describes the parameters and their ranges. In a request, omitted
+// fields stay as they are.
+message Settings {
+    optional uint32 scroll_scale_percent = 1;
+    optional uint32 swipe_scale_percent = 2;
+    optional uint32 zoom_counts = 3;
+    optional uint32 start_threshold = 4;
+    optional uint32 min_contact_ms = 5;
+    optional uint32 settle_ms = 6;
+    optional uint32 settle_max_ms = 7;
+    optional uint32 coast_speed = 8;
+    optional uint32 coast_drop_percent = 9;
+    optional uint32 coast_boost_percent = 10;
+    optional uint32 coast_stop = 11;
+    optional uint32 coast_ms = 12;
+    optional uint32 inertia_ms = 13;
+    optional bool invert_x = 14;
+    optional bool invert_y = 15;
+    optional bool invert_zoom = 16;
+}
+
+message SettingsState {
+    // 1: the requests below are available.
+    uint32 api_version = 1;
+    Settings values = 2;
+    // The values in the devicetree.
+    Settings defaults = 3;
+    // A client changed a setting without saving it.
+    bool unsaved = 4;
+    // Calculated from the values. Only compare it for equality.
+    uint32 revision = 5;
+}
+
+// Works while Studio is locked.
+message GetSettingsRequest {}
+
+// Stores all given values or none. The answer has the stored state.
+message ApplyRequest {
+    // If given, fail with ERROR_CODE_CONFLICT unless this is the current revision.
+    optional uint32 expected_revision = 1;
+    Settings values = 2;
+}
+
+// Returns to the stored values.
+message DiscardRequest {}
+
+// The numbers match ErrorCode in the rokibo__trackball subsystem.
+enum ErrorCode {
+    ERROR_CODE_UNSPECIFIED = 0;
+    ERROR_CODE_LOCKED = 1;
+    ERROR_CODE_INVALID_ARGUMENT = 2;
+    ERROR_CODE_CONFLICT = 3;
+    ERROR_CODE_UNSAVED_CHANGES = 4;
+    ERROR_CODE_UNSUPPORTED = 5;
+    ERROR_CODE_STORAGE_FAILED = 6;
+    ERROR_CODE_STATE_UNKNOWN = 7;
+    ERROR_CODE_PERIPHERAL_UNAVAILABLE = 8;
+}
+
+message ErrorResponse {
+    // For logs. Clients decide by code.
+    string message = 1;
+    ErrorCode code = 2;
+}
+
+message Request {
+    oneof request_type {
+        GetSettingsRequest get_settings = 1;
+        ApplyRequest apply = 2;
+        DiscardRequest discard = 3;
+    }
+}
+
+message Response {
+    oneof response_type {
+        ErrorResponse error = 1;
+        SettingsState settings = 2;
+    }
+}

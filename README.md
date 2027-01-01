@@ -265,8 +265,9 @@ example `scroll_scale_percent`.
 - The values are stored on the part that runs the keymap. A dongle and a central
   half have their own.
 
-Other clients can use the RPC of zmk-feature-custom-settings; this module has no
-messages of its own.
+Other clients can read all parameters, and change several at once, with the
+messages in [virtual_touchpad.proto](proto/ihiroky/virtual_touchpad/virtual_touchpad.proto).
+`Apply` stores all given values or none of them.
 
 ## Parameters
 
@@ -372,7 +373,7 @@ docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD:/module" -w /module
 
 With `studio` as a third argument, and `cormoran/zmk` `main+dya`, the parameters
 can be changed at runtime. This also runs `tests/studio`, which changes, saves
-and resets them in a firmware for the build host.
+and resets them in a firmware for the build host, also with a store that fails.
 
 Without a container, set `WORKSPACE` to a directory outside if the module is
 itself part of a west workspace.
