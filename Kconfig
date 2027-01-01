@@ -21,6 +21,7 @@ config ZMK_VIRTUAL_TOUCHPAD_THREAD_PRIORITY
 config ZMK_VIRTUAL_TOUCHPAD_STUDIO_RPC
     bool "Change the virtual touchpad parameters over Studio RPC"
     depends on ZMK_CUSTOM_SETTINGS_STUDIO_RPC
+    select CRC
     help
       Register the parameters with zmk-feature-custom-settings, so that DYA
       Studio can change and store them. Needs that module and a ZMK with the
